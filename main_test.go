@@ -71,6 +71,10 @@ func TestRootBinaryRunsAllAgentsAndNewJSONAgentWithoutBusinessDB(t *testing.T) {
 			if message.Role != "user" || !strings.Contains(string(message.Content), "会议记录示例") {
 				continue
 			}
+			prompt := string(body.Messages[0].Content)
+			if strings.Count(prompt, "【Skill 使用】") != 1 || strings.Count(prompt, "read_skill_file") != 1 || strings.Contains(prompt, "__runtime_output") {
+				t.Errorf("unexpected summary prompt: %s", prompt)
+			}
 			var instructions, attachment, reader bool
 			for _, tool := range body.Tools {
 				if tool.Function.Name == "read_skill_file" {

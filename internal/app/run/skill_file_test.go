@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -16,6 +17,7 @@ import (
 	"github.com/lubanAgent/luban/internal/app/mcpclient"
 	store "github.com/lubanAgent/luban/internal/app/mysql"
 	"github.com/lubanAgent/luban/internal/app/skill"
+	sdk "github.com/lubanAgent/luban/sdk"
 	"github.com/lubanAgent/luban/tools/skillfile"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
@@ -124,5 +126,55 @@ func TestSkillFileUsesPinnedObject(t *testing.T) {
 	got, err := rt.Run(&gin.Context{}, d.Key, request("sample"))
 	if err != nil || got != "done" {
 		t.Fatalf("run %v, %v", got, err)
+	}
+}
+
+// All three nodes share a runtime. Only the first has both a bound reader
+// and a Skill revision with an attachment.
+func TestAttachmentPromptFollowsNodeBindings(t *testing.T) {
+	var calls atomic.Int32
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Messages []struct {
+				Role    string
+				Content json.RawMessage
+			}
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Error(err)
+			return
+		}
+		n := calls.Add(1)
+		if len(body.Messages) == 0 || body.Messages[0].Role != "system" {
+			t.Errorf("missing system prompt for node %d", n)
+		} else if prompt := string(body.Messages[0].Content); strings.Count(prompt, "【Skill 使用】") != 1 || strings.Contains(prompt, skillfile.Name) != (n == 1) {
+			t.Errorf("node %d: %s", n, prompt)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"done"},"finish_reason":"stop"}]}`)
+	}))
+	defer gateway.Close()
+	withFile := store.SkillBinding{ID: 1, Revision: 1}
+	plain := store.SkillBinding{ID: 2, Revision: 1}
+	docs := []store.TrialSkill{
+		{SkillID: 1, Revision: 1, Key: "guide", Name: "Guide", Instructions: "Read the reference.", HasAttachments: true},
+		{SkillID: 2, Revision: 1, Key: "plain", Name: "Plain", Instructions: "Summarize."},
+	}
+	tools := TrialToolSet{boundLocalTools: 1, localTools: map[uint64]string{7: skillfile.Name}, runnable: []sdk.Tool{skillfile.Tool{}}}
+	d := store.Definition{Key: "sample", Mode: "workflow", BaseURL: gateway.URL, Tools: []uint64{7}, Skills: []store.SkillBinding{withFile, plain},
+		Flow: []store.FlowStep{
+			{Type: "model", Name: "one", Model: "fixture", Prompt: "one", Skills: []store.SkillBinding{withFile}, Tools: []uint64{7}},
+			{Type: "model", Name: "two", Model: "fixture", Prompt: "two", Skills: []store.SkillBinding{plain}, Tools: []uint64{7}},
+			{Type: "model", Name: "three", Model: "fixture", Prompt: "three", Skills: []store.SkillBinding{withFile}},
+		}}
+	rt, err := Build(d, []store.Model{{Name: "fixture", Type: "openai"}}, "test", docs, nil, tools, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.Run(&gin.Context{}, d.Key, request("sample")); err != nil {
+		t.Fatal(err)
+	}
+	if n := calls.Load(); n != 3 {
+		t.Fatalf("got %d model requests, want 3", n)
 	}
 }

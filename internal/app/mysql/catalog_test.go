@@ -129,7 +129,7 @@ func TestManagementRevisions(t *testing.T) {
 	}
 
 	documents, err := TrialSkills(tx, other, pinned)
-	if err != nil || len(documents) != 1 || documents[0].Key != rule.Key || documents[0].Instructions != "原版" {
+	if err != nil || len(documents) != 1 || documents[0].Key != rule.Key || documents[0].Instructions != "原版" || !documents[0].HasAttachments {
 		t.Fatalf("trial should use the bound revision after Skill is updated: got %+v, err=%v", documents, err)
 	}
 	if _, err := TrialSkills(tx, newMember("member"), pinned); !errors.Is(err, Forbidden) {

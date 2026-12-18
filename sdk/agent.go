@@ -288,6 +288,7 @@ func (rt *Runtime) makeEinoAgentConfig(
 			}
 		}
 		reader := skillfile.LocalTool(attachments)
+		systemPrompt += "\n\n" + skillfile.UsagePrompt
 		agentTools = append(agentTools, internaleino.Tool{Name: reader.Name(), Description: reader.Description(), Input: reader.Input(), Invoke: reader.Invoke})
 	}
 

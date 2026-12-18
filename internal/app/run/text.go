@@ -7,6 +7,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,14 +48,14 @@ func Build(d store.Definition, models []store.Model, key string, documents []sto
 	if len(d.Tools) != tools.boundLocalTools {
 		return nil, store.Invalid("当前试跑尚未接入绑定的业务工具")
 	}
-	bound := make(map[store.SkillBinding]string)
+	bound := make(map[store.SkillBinding]store.TrialSkill, len(documents))
 	allowed := map[int]map[string]bool{}
 	if len(documents) != len(d.Skills) {
 		return nil, store.Invalid("绑定的 Skill 修订已不可用")
 	}
 	skills := make([]sdk.Skill, 0, len(documents))
 	for _, doc := range documents {
-		bound[store.SkillBinding{ID: doc.SkillID, Revision: doc.Revision}] = doc.Key
+		bound[store.SkillBinding{ID: doc.SkillID, Revision: doc.Revision}] = doc
 		description := strings.TrimSpace(doc.Description)
 		if description == "" {
 			description = doc.Name
@@ -121,19 +122,24 @@ func Build(d store.Definition, models []store.Model, key string, documents []sto
 			cfg.Flow = append(cfg.Flow, sdk.NodeConfig{Func: bridge, Description: "将上一步答复传给下一步"})
 		}
 		var nodeSkills []string
+		var hasAttachments bool
 		names := map[string]bool{}
 		for _, ref := range step.Skills {
-			key := bound[ref]
-			if key == "" {
+			doc := bound[ref]
+			if doc.Key == "" {
 				return nil, store.Invalid("节点绑定的 Skill 修订不可用")
 			}
-			nodeSkills = append(nodeSkills, key)
-			names[key] = true
+			nodeSkills = append(nodeSkills, doc.Key)
+			names[doc.Key] = true
+			hasAttachments = hasAttachments || doc.HasAttachments
 		}
 		allowed[len(cfg.Flow)] = names
 		nodeTools, unavailable, err := tools.forNode(step)
 		if err != nil {
 			return nil, store.Invalid(fmt.Sprintf("第 %d 步%s", i+1, err))
+		}
+		if hasAttachments && slices.Contains(nodeTools, skillfile.Name) {
+			step.Prompt += "\n\n" + skillfile.UsagePrompt
 		}
 		if len(unavailable) > 0 {
 			step.Prompt += "\n\n【本次 Run 的工具状态】以下工具不可用：" + strings.Join(unavailable, "、") + "。请使用已有材料，说明尚未取得的证据，不要声称查询过这些数据源。"

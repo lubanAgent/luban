@@ -17,6 +17,9 @@ import (
 
 const skillToolName = "skill"
 
+const skillPrompt = "【Skill 使用】根据任务、业务指令和 Skill 描述选择需要的 Skill，调用 skill 加载正文后按其要求执行。不要凭描述推测具体规则，也不要重复加载上下文中已有的正文。"
+const outputPrompt = "【结构化提交】完成必要的工具调用并取得结果后，单独调用 __runtime_output 按指定结构提交最终结果。直接回复文本或 JSON 无法完成提交。"
+
 type ChatModelAgent = adk.ChatModelAgent
 type Agent = adk.Agent
 
@@ -53,6 +56,7 @@ func NewAgent(ctx context.Context, config AgentConfig, invoker ModelInvoker, col
 		}
 		agentTools = append(agentTools, adapted)
 	}
+	hasSkills := len(config.Skills) > 0 || len(config.SkillBackends) > 0
 	returnDirectly := make(map[string]bool)
 	if config.OutputType != nil && !config.IsParent {
 		outputTool, err := newOutputEinoTool(config.Name, config.OutputType, collector)
@@ -61,13 +65,17 @@ func NewAgent(ctx context.Context, config AgentConfig, invoker ModelInvoker, col
 		}
 		agentTools = append(agentTools, outputTool)
 		returnDirectly[RuntimeOutputToolName] = true
+		// The adapter already forces submission when this is the only tool.
+		if len(config.Tools) > 0 || hasSkills {
+			config.SystemPrompt += "\n\n" + outputPrompt
+		}
 	}
 
 	middlewares := []adk.ChatModelAgentMiddleware{
 		&agentScopeMiddleware{scope: config.Scope},
 		&traceToolMiddleware{agentName: config.Name},
 	}
-	if len(config.Skills) > 0 || len(config.SkillBackends) > 0 {
+	if hasSkills {
 		backend, err := newEinoSkillBackend(config.Skills, config.SkillBackends)
 		if err != nil {
 			return nil, err
@@ -75,7 +83,7 @@ func NewAgent(ctx context.Context, config AgentConfig, invoker ModelInvoker, col
 		middleware, err := einoskill.NewMiddleware(ctx, &einoskill.Config{
 			Backend: backend,
 			CustomSystemPrompt: func(context.Context, string) string {
-				return "Use the skill tool to load an allowed Skill by name when its instructions are needed. Skill instructions are loaded separately. Use read_skill_file for bound Skill attachments when available."
+				return skillPrompt
 			},
 			CustomToolDescription: func(_ context.Context, skills []einoskill.FrontMatter) string {
 				var builder strings.Builder

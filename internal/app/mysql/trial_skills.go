@@ -11,7 +11,7 @@ type TrialSkill struct {
 	SkillID, Revision                    uint64
 	Key, Name, Description, Instructions string
 	OwnerID                              uint64
-	Enabled                              bool
+	Enabled, HasAttachments              bool
 }
 
 // TrialSkills reads pinned Skill documents after the caller authorizes the
@@ -25,7 +25,8 @@ func TrialSkills(db *gorm.DB, actor Member, agent Detail) ([]TrialSkill, error) 
 		Joins("JOIN tblLubanAgentRevisionSkill b ON b.agent_revision_id=a.id").
 		Joins("JOIN tblLubanSkill s ON s.id=b.skill_id").
 		Joins("JOIN tblLubanSkillRevision r ON r.id=b.skill_revision_id AND r.skill_id=s.id").
-		Select("s.id AS skill_id, r.revision_no AS revision, s.skill_key AS `key`, r.name, r.description, r.instructions, s.owner_id, s.enabled").
+		Select("s.id AS skill_id, r.revision_no AS revision, s.skill_key AS `key`, r.name, r.description, r.instructions, s.owner_id, s.enabled, "+
+			"EXISTS (SELECT 1 FROM tblLubanSkillFile f WHERE f.skill_revision_id=r.id) AS has_attachments").
 		Where("a.agent_id=? AND a.revision_no=?", agent.ID, agent.Revision).
 		Order("s.skill_key").Scan(&rows).Error
 	if err != nil {

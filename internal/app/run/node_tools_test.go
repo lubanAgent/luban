@@ -84,12 +84,19 @@ func TestWorkflowMCPScopedDiscovery(t *testing.T) {
 	}
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
+			Messages []struct {
+				Role    string
+				Content json.RawMessage
+			}
 			Tools []struct{ Function struct{ Name string } }
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Error(err)
 		}
 		n := requests.Add(1)
+		if n < 3 && (len(req.Messages) == 0 || req.Messages[0].Role != "system" || string(req.Messages[0].Content) != `"collect"`) {
+			t.Errorf("unexpected MCP prompt: %v", req.Messages)
+		}
 		var names []string
 		for _, tool := range req.Tools {
 			if strings.HasSuffix(tool.Function.Name, "_lookup") {

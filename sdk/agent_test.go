@@ -237,6 +237,9 @@ func TestRunAgentOutputToolReturnsConcreteStruct(t *testing.T) {
 		requests[0].Tools[0].Name != runtimeOutputToolName || requests[0].ToolChoice != ToolChoiceRequired {
 		t.Fatalf("OutputTool was not registered with the model: %+v", requests)
 	}
+	if prompt := requests[0].Messages[0].Content[0].Text; prompt != "Review the lesson." {
+		t.Fatalf("standalone output tool changed the prompt: %q", prompt)
+	}
 	if len(requests[0].Tools[0].Parameters) == 0 {
 		t.Fatal("OutputTool JSON Schema was empty")
 	}
@@ -376,6 +379,12 @@ func TestRunAgentCallsBusinessToolThenReturnsOutput(t *testing.T) {
 		requests[0].ToolChoice != ToolChoiceAllowed || requests[1].ToolChoice != ToolChoiceAllowed {
 		t.Fatalf("model tool definitions = %+v", requests[0].Tools)
 	}
+	for _, req := range requests {
+		prompt := req.Messages[0].Content[0].Text
+		if strings.Count(prompt, runtimeOutputToolName) != 1 || strings.Contains(prompt, "Skill") {
+			t.Fatalf("unexpected mixed output prompt: %q", prompt)
+		}
+	}
 	if len(requests[0].Tools[0].Parameters) == 0 {
 		t.Fatal("business Tool schema was not sent to the model")
 	}
@@ -448,6 +457,9 @@ func TestRegisteredToolMetadataRemainsStableForRuntime(t *testing.T) {
 	requests := invoker.snapshot()
 	if len(requests) != 2 || len(requests[0].Tools) != 1 {
 		t.Fatalf("unexpected model requests: %+v", requests)
+	}
+	if prompt := requests[0].Messages[0].Content[0].Text; prompt != "Use lookup." {
+		t.Fatalf("business tool changed the prompt: %q", prompt)
 	}
 	if requests[0].Tools[0].Name != "lookup" || requests[0].Tools[0].Description != "Original description." {
 		t.Fatalf("registered Tool metadata changed after Register: %+v", requests[0].Tools[0])
@@ -905,6 +917,13 @@ func TestRunAgentLoadsOnlyConfiguredSkillOnDemand(t *testing.T) {
 	}
 	if requests[0].ToolChoice != ToolChoiceAllowed || requests[1].ToolChoice != ToolChoiceAllowed {
 		t.Fatalf("Skill load requires optional tool selection: %+v", requests)
+	}
+	for _, req := range requests {
+		prompt := req.Messages[0].Content[0].Text
+		if strings.Count(prompt, "【Skill 使用】") != 1 || strings.Contains(prompt, "read_skill_file") ||
+			strings.Count(prompt, runtimeOutputToolName) != 1 {
+			t.Fatalf("unexpected prompt for a Skill without attachments: %q", prompt)
+		}
 	}
 	var sawSkillBody bool
 	for _, message := range requests[1].Messages {

@@ -47,12 +47,12 @@ func TestInitSQLBoundaries(t *testing.T) {
 }
 
 func TestLegacyReceipts(t *testing.T) {
-	for v := 1; v <= 15; v++ {
+	for v := 1; v < version; v++ {
 		if len(legacyChecksums[v]) != 64 || !knownLegacy(v, legacyChecksums[v]) || knownLegacy(v, "bad") {
 			t.Errorf("unexpected checksum check for v%d", v)
 		}
 	}
-	if knownLegacy(16, "") || knownLegacy(99, "") {
+	if knownLegacy(version, "") || knownLegacy(99, "") {
 		t.Fatal("accepted unknown version")
 	}
 }

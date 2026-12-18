@@ -10,7 +10,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const version = 16
+const version = 17
 
 //go:embed init.sql
 var script string
@@ -132,6 +132,24 @@ func verify(db *gorm.DB, tables []table) error {
 	return nil
 }
 
+// The manual installer may have provisioned the index before migration.
+// Check its column order as well as its name before recording v17.
+func checkSkillIndex(db *gorm.DB, install bool) error {
+	var columns []string
+	if err := db.Raw(`SELECT COLUMN_NAME FROM information_schema.STATISTICS
+ WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='tblLubanAgentRevisionSkill'
+ AND INDEX_NAME='idx_skill_agent' ORDER BY SEQ_IN_INDEX`).Scan(&columns).Error; err != nil {
+		return err
+	}
+	if len(columns) == 0 && install {
+		return db.Exec("ALTER TABLE tblLubanAgentRevisionSkill ADD KEY idx_skill_agent (skill_id, agent_revision_id)").Error
+	}
+	if len(columns) != 2 || columns[0] != "skill_id" || columns[1] != "agent_revision_id" {
+		return fmt.Errorf("missing or incompatible index tblLubanAgentRevisionSkill.idx_skill_agent")
+	}
+	return nil
+}
+
 // Ready never mutates the database. Servers and workers require every shard.
 func Ready(db *gorm.DB) error {
 	v, err := installed(db)
@@ -145,7 +163,10 @@ func Ready(db *gorm.DB) error {
 	if err != nil {
 		return err
 	}
-	return verify(db, tables)
+	if err := verify(db, tables); err != nil {
+		return err
+	}
+	return checkSkillIndex(db, false)
 }
 
 func Migrate(db *gorm.DB, initialModels ...string) error {
@@ -182,6 +203,9 @@ func Migrate(db *gorm.DB, initialModels ...string) error {
 			}
 		}
 		if err := verify(conn, tables); err != nil {
+			return err
+		}
+		if err := checkSkillIndex(conn, true); err != nil {
 			return err
 		}
 		if v == version {

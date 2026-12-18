@@ -61,9 +61,13 @@ func TestCaseRoutes(t *testing.T) {
 	if err = tx.Table("tblLubanMember").Where("role_code='admin'").Take(&owner).Error; err != nil {
 		t.Fatal(err)
 	}
+	model, err := store.SaveModel(tx, owner, 0, store.Model{Name: uuid.NewString(), Type: "openai"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	owner.RoleCode = "member"
 	k, _ := store.Kind("agents")
-	def := store.Definition{Key: uuid.NewString(), Name: "用例测试", Model: "test-model", Prompt: "测试"}
+	def := store.Definition{Key: uuid.NewString(), Name: "用例测试", Model: model.Name, Prompt: "测试"}
 	id, err := store.Save(tx, nil, k, owner, 0, def)
 	if err != nil {
 		t.Fatal(err)

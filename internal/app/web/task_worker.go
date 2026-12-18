@@ -188,7 +188,7 @@ func (p *Platform) performTask(ctx context.Context, task taskRun, progress *prog
 	raw := material.Input
 	if item.Definition.TextLoop() {
 		if len(material.Answers) < 8 {
-			item.Definition.Prompt += clarificationPrompt
+			item.Definition.Flow[0].Prompt += clarificationPrompt
 		}
 		if len(material.Answers) > 0 {
 			var initial string

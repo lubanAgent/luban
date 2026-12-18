@@ -194,13 +194,11 @@ func resourceDetail(db *gorm.DB, k Catalog, m Member, r Resource, no uint64) (De
 			if err = json.Unmarshal(rev.AgentConfig, &cfg); err != nil {
 				return out, err
 			}
-			d.Model, d.Prompt, d.Mode, d.Flow = cfg.Model, cfg.Prompt, cfg.Mode, cfg.Flow
+			d.Mode, d.Flow = cfg.Mode, cfg.Flow
 			d.ProjectKey = cfg.ProjectKey
 			d.SourceAppKey = cfg.SourceAppKey
 			d.BaseURL, d.ModelKeyCipher, d.HasModelKey = cfg.BaseURL, cfg.ModelKeyCipher, cfg.ModelKeyCipher != ""
-			d.MaxLoopCount = cfg.MaxLoopCount
 			d.Artifacts = cfg.Artifacts
-			d.ReasoningEffort = cfg.ReasoningEffort
 			if d.Mode == "" {
 				d.Mode = "loop"
 			}
@@ -212,6 +210,13 @@ func resourceDetail(db *gorm.DB, k Catalog, m Member, r Resource, no uint64) (De
 				return out, err
 			}
 			err = db.Table("tblLubanAgentRevisionSkill b").Select("b.skill_id AS id, s.revision_no AS revision").Joins("JOIN tblLubanSkillRevision s ON s.id=b.skill_revision_id").Where("b.agent_revision_id = ?", rev.ID).Order("b.skill_id").Scan(&d.Skills).Error
+			if err == nil && d.Mode == "loop" {
+				if len(d.Flow) == 0 {
+					d.Model, d.Prompt, d.ReasoningEffort, d.MaxLoopCount = cfg.Model, cfg.Prompt, cfg.ReasoningEffort, cfg.MaxLoopCount
+					d.Flow = d.Steps()
+				}
+				d.projectLoop()
+			}
 			if err == nil && d.Mode == "workflow" {
 				var bindings []functionBinding
 				err = db.Table("tblLubanAgentRevisionFunction").Where("agent_revision_id = ?", rev.ID).Find(&bindings).Error

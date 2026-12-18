@@ -20,6 +20,7 @@ type FlowStep struct {
 	Tools           []uint64       `json:"tools,omitempty"`
 }
 
+// Flat model fields are read only for legacy revisions. New writes use Flow.
 type agentSettings struct {
 	Artifacts       []string   `json:"artifacts,omitempty"`
 	BaseURL         string     `json:"baseUrl,omitempty"`
@@ -41,6 +42,23 @@ func validReasoningEffort(effort string) bool {
 	default:
 		return false
 	}
+}
+
+// Steps normalizes the flat Loop input used by older clients and revisions.
+// Persisted nodes take precedence over any compatibility fields.
+func (d Definition) Steps() []FlowStep {
+	if len(d.Flow) > 0 || d.Mode != "loop" {
+		return d.Flow
+	}
+	return []FlowStep{{Type: "model", Name: d.Name, Model: d.Model, Prompt: d.Prompt,
+		ReasoningEffort: d.ReasoningEffort, MaxLoopCount: d.MaxLoopCount,
+		Skills: d.Skills, Tools: d.Tools, MCPConnections: d.MCPConnections}}
+}
+
+// Keep the original single-model API response without storing a second copy.
+func (d *Definition) projectLoop() {
+	step := d.Flow[0]
+	d.Prompt, d.Model, d.ReasoningEffort, d.MaxLoopCount = step.Prompt, step.Model, step.ReasoningEffort, step.MaxLoopCount
 }
 
 // NeedsModel also covers legacy Loop revisions with top-level model settings.
@@ -160,9 +178,8 @@ func (d *Definition) validateAgent() error {
 		}
 	}
 	if len(d.Flow) == 1 && d.Flow[0].Type == "model" {
-		step := d.Flow[0]
 		d.Mode = "loop"
-		d.Prompt, d.Model, d.ReasoningEffort, d.MaxLoopCount = step.Prompt, step.Model, step.ReasoningEffort, step.MaxLoopCount
+		d.projectLoop()
 	}
 	return nil
 }

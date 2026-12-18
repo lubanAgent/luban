@@ -181,7 +181,7 @@ func TestModelOnlyOverride(t *testing.T) {
 		t.Fatal("unexpected storage")
 	}
 	for _, mode := range []string{"loop", "workflow"} {
-		d := store.Definition{Key: "sample", Name: "sample", Mode: mode, Model: "fixture", Prompt: "hello", BaseURL: "https://example.org/v1", Flow: []store.FlowStep{{Name: "first", Type: "model", Model: "fixture", Prompt: "hello"}}}
+		d := store.Definition{Key: "sample", Name: "sample", Mode: mode, Model: "ignored-legacy-model", Prompt: "ignored", BaseURL: "https://example.org/v1", Flow: []store.FlowStep{{Name: "first", Type: "model", Model: "fixture", Prompt: "hello"}}}
 		rt, err := run.Build(d, []store.Model{{Name: "fixture", Type: "openai"}}, "example", nil, nil, run.TrialToolSet{}, nil, time.Minute, sdk.Options{HTTPDoer: a.opts.model, WorkspaceRoot: filepath.Join(a.dir, "work")})
 		if err != nil {
 			t.Fatal(err)

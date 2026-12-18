@@ -114,6 +114,7 @@ CREATE TABLE IF NOT EXISTS tblLubanAgentRevisionSkill (
   skill_id BIGINT UNSIGNED NOT NULL COMMENT '所属 Skill 的主记录 ID',
   skill_revision_id BIGINT UNSIGNED NOT NULL COMMENT '所选 Skill 不可变修订的 ID',
   PRIMARY KEY (agent_revision_id, skill_id),
+  KEY idx_skill_agent (skill_id, agent_revision_id),
   KEY idx_agent_revision_skill_revision (skill_revision_id, agent_revision_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='Agent 修订绑定的 Skill 及具体修订';
 

@@ -30,6 +30,7 @@ var legacyChecksums = map[int]string{
 	13: "7c30da71fc342c2ac2b79dfadda1d20a50b5b49d65d793d529fbb54ed5bd541d",
 	14: "3d138ee64caa1c87db76e2b85328cc46fa3f8fcc2ecf30b51dbc19954bea1b8f",
 	15: "32ccd354bcceadb1cc829b231ea9f66acf8dc6a0cb926205ec4c86a9723f7c0b",
+	16: "1f0008ff32c2fc0288f4d1d5e34785729fcb377a5f80e6c88a5eebc44715abc3",
 }
 
 func knownLegacy(version int, checksum string) bool {

@@ -213,6 +213,12 @@ func Save(db *gorm.DB, objects skill.Objects, k Catalog, m Member, id uint64, d 
 		}
 	}
 	err := db.Transaction(func(tx *gorm.DB) error {
+		if k.Singular == "agent" {
+			d.Flow = d.Steps()
+			if err := lockAgentModels(tx, d.Flow); err != nil {
+				return err
+			}
+		}
 		var head uint64
 		if id == 0 {
 			if d.Base != 0 {
@@ -318,8 +324,8 @@ func Save(db *gorm.DB, objects skill.Objects, k Catalog, m Member, id uint64, d 
 
 			cfg, err := json.Marshal(agentSettings{
 				BaseURL: d.BaseURL, ModelKeyCipher: d.ModelKeyCipher,
-				Artifacts: d.Artifacts, MaxLoopCount: d.MaxLoopCount, Mode: d.Mode, Flow: flow, Prompt: d.Prompt,
-				Model: d.Model, ReasoningEffort: d.ReasoningEffort, ProjectKey: d.ProjectKey, SourceAppKey: d.SourceAppKey,
+				Artifacts: d.Artifacts, Mode: d.Mode, Flow: flow,
+				ProjectKey: d.ProjectKey, SourceAppKey: d.SourceAppKey,
 			})
 			if err != nil {
 				return err

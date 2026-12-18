@@ -60,19 +60,8 @@ func Build(d store.Definition, models []store.Model, key string, documents []sto
 			description = doc.Name
 		}
 		skills = append(skills, sdk.Skill{Name: doc.Key, Description: description, Content: doc.Instructions})
-
 	}
-	steps := d.Flow
-	if d.Mode == "loop" {
-		// Legacy revisions only have top-level fields. The worker may append
-		// clarification instructions to the effective prompt for a text Loop.
-		step := store.FlowStep{Type: "model", Name: d.Name, Model: d.Model, Prompt: d.Prompt, ReasoningEffort: d.ReasoningEffort, MaxLoopCount: d.MaxLoopCount, Skills: d.Skills, Tools: d.Tools, MCPConnections: d.MCPConnections}
-		if len(d.Flow) == 1 {
-			step.Name = d.Flow[0].Name
-			step.Temperature = d.Flow[0].Temperature
-		}
-		steps = []store.FlowStep{step}
-	}
+	steps := d.Steps()
 	protocols := map[string]string{}
 	for _, m := range models {
 		protocols[m.Name] = m.Type

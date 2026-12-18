@@ -2,11 +2,14 @@ package mysql
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const modelTable = "tblLubanModel"
@@ -32,6 +35,63 @@ func NormalizeModelName(name string) (string, error) {
 	return name, nil
 }
 
+// Share model locks until the revision is committed. A concurrent administrator
+// must either see this revision or finish changing the catalog before we validate.
+func lockAgentModels(tx *gorm.DB, steps []FlowStep) error {
+	var names []string
+	for _, step := range steps {
+		if step.Type == "model" {
+			names = append(names, step.Model)
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	slices.Sort(names)
+	names = slices.Compact(names)
+	// Resolve names without locks, then lock the same primary records as the
+	// admin mutation. A covering read on model_name alone can lock only its
+	// secondary index, allowing a concurrent DELETE to check references too early.
+	var ids []uint64
+	if err := tx.Table(modelTable).Where("model_name IN ?", names).Pluck("id", &ids).Error; err != nil {
+		return err
+	}
+	var models []Model
+	if len(ids) > 0 {
+		if err := tx.Table(modelTable).Clauses(clause.Locking{Strength: "SHARE"}).
+			Where("id IN ?", ids).Order("id").Find(&models).Error; err != nil {
+			return err
+		}
+	}
+	for _, name := range names {
+		if !slices.ContainsFunc(models, func(m Model) bool { return m.Name == name }) {
+			return Invalid("模型未登记：" + name)
+		}
+	}
+	return nil
+}
+
+// Model changes are infrequent. Read only matching metadata, including past
+// revisions and flat Loop configurations, without searching prompts or secrets.
+func protectModel(tx *gorm.DB, name string) error {
+	var ref struct {
+		AgentID    uint64
+		RevisionNo uint64
+		Name       string
+	}
+	result := tx.Table("tblLubanAgentRevision").Select("agent_id,revision_no,name").
+		Where(`JSON_CONTAINS(agent_config, JSON_QUOTE(?), '$.model') OR
+ JSON_CONTAINS(JSON_EXTRACT(agent_config, '$.flow[*].modelName'), JSON_QUOTE(?))`, name, name).
+		Order("id DESC").Limit(1).Find(&ref)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected > 0 {
+		return Problem{409, fmt.Sprintf("模型已被智能体「%s」（ID %d，第 %d 版）引用，不能改名、更换协议或删除。请另行登记新模型。", ref.Name, ref.AgentID, ref.RevisionNo)}
+	}
+	return nil
+}
+
 func SaveModel(db *gorm.DB, m Member, id uint64, model Model) (Model, error) {
 	if !m.Admin() {
 		return Model{}, Forbidden
@@ -47,11 +107,20 @@ func SaveModel(db *gorm.DB, m Member, id uint64, model Model) (Model, error) {
 	if id == 0 {
 		err = db.Table(modelTable).Create(&model).Error
 	} else {
-		result := db.Table(modelTable).Where("id = ?", id).Updates(map[string]any{"model_name": name, "model_type": model.Type})
-		err = result.Error
-		if err == nil && result.RowsAffected == 0 {
-			err = db.Table(modelTable).Where("id = ?", id).Take(&model).Error
-		}
+		err = db.Transaction(func(tx *gorm.DB) error {
+			var current Model
+			if err := lock(tx.Table(modelTable)).Where("id=?", id).Take(&current).Error; err != nil {
+				return err
+			}
+			if current.Name == model.Name && current.Type == model.Type {
+				model = current
+				return nil
+			}
+			if err := protectModel(tx, current.Name); err != nil {
+				return err
+			}
+			return tx.Table(modelTable).Where("id = ?", id).Updates(map[string]any{"model_name": name, "model_type": model.Type}).Error
+		})
 	}
 	if errors.Is(err, gorm.ErrDuplicatedKey) {
 		return Model{}, Problem{Status: 409, Message: "这个模型名已登记"}
@@ -63,12 +132,17 @@ func DeleteModel(db *gorm.DB, m Member, id uint64) error {
 	if !m.Admin() {
 		return Forbidden
 	}
-	result := db.Table(modelTable).Where("id = ?", id).Delete(&Model{})
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return Missing
-	}
-	return nil
+	return db.Transaction(func(tx *gorm.DB) error {
+		var current Model
+		if err := lock(tx.Table(modelTable)).Where("id=?", id).Take(&current).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return Missing
+			}
+			return err
+		}
+		if err := protectModel(tx, current.Name); err != nil {
+			return err
+		}
+		return tx.Table(modelTable).Where("id = ?", id).Delete(&Model{}).Error
+	})
 }

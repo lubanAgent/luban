@@ -4,16 +4,18 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"os"
+	"testing"
+
 	"github.com/google/uuid"
 	driver "gorm.io/driver/mysql"
 	"gorm.io/gorm"
-	"os"
-	"testing"
 )
 
 // Set LUBAN_TEST_MYSQL_DSN to a migrated management test database.
 // The fixtures and nested Save transactions roll back at the end of each run.
-func TestManagementRevisions(t *testing.T) {
+func managementDB(t *testing.T) *gorm.DB {
+	t.Helper()
 	dsn := os.Getenv("LUBAN_TEST_MYSQL_DSN")
 	if dsn == "" {
 		t.Skip("requires migrated test MySQL")
@@ -26,12 +28,22 @@ func TestManagementRevisions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer pool.Close()
-	tx := db.WithContext(context.Background()).Begin()
+	t.Cleanup(func() { _ = pool.Close() })
+	return db
+}
+
+func managementTx(t *testing.T) *gorm.DB {
+	t.Helper()
+	tx := managementDB(t).Begin()
 	if tx.Error != nil {
 		t.Fatal(tx.Error)
 	}
-	defer tx.Rollback()
+	t.Cleanup(func() { tx.Rollback() })
+	return tx
+}
+
+func TestManagementRevisions(t *testing.T) {
+	tx := managementTx(t)
 	newMember := func(role string) Member {
 		name := uuid.NewString()
 		secret, err := token()
@@ -48,6 +60,10 @@ func TestManagementRevisions(t *testing.T) {
 		return m
 	}
 	owner := newMember("admin")
+	testModel, err := SaveModel(tx, owner, 0, Model{Name: uuid.NewString(), Type: "openai"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	other := newMember("member")
 	objects := &memoryObjects{}
 	payload := []byte("first")
@@ -63,7 +79,7 @@ func TestManagementRevisions(t *testing.T) {
 	sid := save("skills", other, 0, rule)
 	tool := Definition{Key: uuid.NewString(), Name: "文本计数", Description: "统计文本长度", Kind: "go", ImplRef: "count_text", AccessMode: "read", InputSchema: []byte("{}"), OutputSchema: []byte("{}")}
 	tid := save("tools", other, 0, tool)
-	agent := Definition{Key: uuid.NewString(), Name: "会议纪要", Model: "test-model", Prompt: "请核对", Skills: []SkillBinding{{sid, 1}}, Tools: []uint64{tid}}
+	agent := Definition{Key: uuid.NewString(), Name: "会议纪要", Model: testModel.Name, Prompt: "请核对", Skills: []SkillBinding{{sid, 1}}, Tools: []uint64{tid}}
 	aid := save("agents", other, 0, agent)
 	if _, err := GetExecutionAgent(tx, other, aid); err == nil {
 		t.Fatal("a new Agent must not implicitly use its latest revision")
@@ -209,7 +225,7 @@ func TestManagementRevisions(t *testing.T) {
 	}
 	workflow := Definition{Key: uuid.NewString(), Name: "摘要", Mode: "workflow", ProjectKey: "example",
 		Flow: []FlowStep{{Name: "准备输入", Type: "function", Func: "PrepareInput"},
-			{Name: "生成报告", Type: "model", Model: "test-model", Prompt: "按规则整理", Skills: []SkillBinding{{sid, 1}}}}}
+			{Name: "生成报告", Type: "model", Model: testModel.Name, Prompt: "按规则整理", Skills: []SkillBinding{{sid, 1}}}}}
 	fn, err := SaveWorkflowFunction(tx, other, 0, WorkflowFunction{
 		Name: "准备输入", FunctionKey: "PrepareInput", Signature: "RunInput → Request",
 	})
@@ -302,7 +318,7 @@ func TestManagementRevisions(t *testing.T) {
 	if _, err := GetMCPConnection(tx, other, connection.ID); !errors.Is(err, Forbidden) {
 		t.Fatalf("MCP connection available to ordinary member: %v", err)
 	}
-	mcpAgent := Definition{Key: uuid.NewString(), Name: "MCP", Model: "test-model", Prompt: "Read", Mode: "loop",
+	mcpAgent := Definition{Key: uuid.NewString(), Name: "MCP", Model: testModel.Name, Prompt: "Read", Mode: "loop",
 		MCPConnections: []uint64{connection.ID}}
 	mcpAgentID := save("agents", owner, 0, mcpAgent)
 	written, err := Get(tx, catalog["agents"], owner, mcpAgentID, 1)
@@ -318,8 +334,8 @@ func TestManagementRevisions(t *testing.T) {
 	}
 	// A node keeps its model settings and bindings as the flow grows or shrinks.
 	temp := 0.42
-	analysisNode := FlowStep{Type: "model", Name: "分析", Model: "test-model", Prompt: "A", Temperature: &temp, MCPConnections: []uint64{connection.ID}}
-	summaryNode := FlowStep{Type: "model", Name: "总结", Model: "test-model", Prompt: "B"}
+	analysisNode := FlowStep{Type: "model", Name: "分析", Model: testModel.Name, Prompt: "A", Temperature: &temp, MCPConnections: []uint64{connection.ID}}
+	summaryNode := FlowStep{Type: "model", Name: "总结", Model: testModel.Name, Prompt: "B"}
 	nodes := Definition{Key: uuid.NewString(), Name: "节点编排", Flow: []FlowStep{analysisNode}, InputSchema: []byte(`{"type":"object","properties":{"uid":{"type":"string"}}}`)}
 	nid := save("agents", owner, 0, nodes)
 	nodes.Base = 1
@@ -334,7 +350,7 @@ func TestManagementRevisions(t *testing.T) {
 	}
 	single := readNodes(1)
 	multi := readNodes(2)
-	if single.Mode != "loop" || single.TextLoop() || single.Flow[0].Temperature == nil || *single.Flow[0].Temperature != temp || single.Model != "test-model" || single.Prompt != "A" {
+	if single.Mode != "loop" || single.TextLoop() || single.Flow[0].Temperature == nil || *single.Flow[0].Temperature != temp || single.Model != testModel.Name || single.Prompt != "A" {
 		t.Fatal("single model did not round-trip")
 	}
 	if multi.Mode != "workflow" || len(multi.MCPConnections) != 1 || len(multi.Flow[0].MCPConnections) != 1 || len(multi.Flow[1].MCPConnections) != 0 {
@@ -355,7 +371,7 @@ func TestManagementRevisions(t *testing.T) {
 	}
 	archivedRule := Definition{Key: uuid.NewString(), Name: "待清理的规则", Instructions: "保留给历史运行核对"}
 	archivedID := save("skills", other, 0, archivedRule)
-	refAgent := Definition{Key: uuid.NewString(), Name: "待删除的智能体", Model: "test-model", Prompt: "按规则执行",
+	refAgent := Definition{Key: uuid.NewString(), Name: "待删除的智能体", Model: testModel.Name, Prompt: "按规则执行",
 		Skills: []SkillBinding{{ID: archivedID, Revision: 1}}}
 	refID := save("agents", other, 0, refAgent)
 	refAgent.Base, refAgent.Skills = 1, nil

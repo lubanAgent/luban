@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -160,6 +161,51 @@ func TestProjectModelRoutingIsolatesConcurrentCredentials(t *testing.T) {
 	}
 }
 
+func TestWorkflowNodesSharingDeepSeekKeepTheirThinkingSettings(t *testing.T) {
+	const modelName = "deepseek-v4.1-flash"
+	const reply = `{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}]}`
+	var sent []struct {
+		Model    string            `json:"model"`
+		Thinking map[string]string `json:"thinking"`
+	}
+	doer := doerFunc(func(r *http.Request) (*http.Response, error) {
+		var request struct {
+			Model    string            `json:"model"`
+			Thinking map[string]string `json:"thinking"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			return nil, err
+		}
+		sent = append(sent, request)
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(reply))}, nil
+	})
+	input := func(text string) Request {
+		return Request{Messages: []Message{{Role: RoleUser, Content: []Part{{Type: PartText, Text: text}}}}}
+	}
+	rt, err := NewIsolated(Options{
+		Config: Config{Agents: map[string]AgentConfig{"workflow": {Flow: []NodeConfig{
+			{ModelName: modelName, SystemPrompt: "First node", DisableDeepSeekThinking: true},
+			{Func: "bridge"},
+			{ModelName: modelName, SystemPrompt: "Second node"},
+		}}}},
+		Projects: map[string][]ModelConnection{"default": {{BaseURL: "https://example.test/v1", APIKey: "test-key"}}},
+		HTTPDoer: doer,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.Register(map[string]any{"bridge": func(_ *gin.Context, text string) Request { return input(text) }}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rt.Run(newGinContextForAgentTest(t), "workflow", input("test")); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 2 || sent[0].Model != modelName || sent[1].Model != modelName ||
+		sent[0].Thinking["type"] != "disabled" || sent[1].Thinking != nil {
+		t.Fatalf("unexpected model requests: %+v", sent)
+	}
+}
+
 func TestAnthropicRoundTripPreservesToolsSystemAndUsage(t *testing.T) {
 	var got map[string]any
 	doer := doerFunc(func(r *http.Request) (*http.Response, error) {
@@ -192,7 +238,8 @@ func TestAnthropicRoundTripPreservesToolsSystemAndUsage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(response.ToolCalls) != 2 || response.ToolCalls[1].ID != "b" || response.Usage.InputTokens != 60 {
+	if len(response.ToolCalls) != 2 || response.ToolCalls[1].ID != "b" || response.Usage == nil || response.Usage.InputTokens != 60 ||
+		response.Usage.CachedInputTokens == nil || *response.Usage.CachedInputTokens != 20 {
 		t.Fatalf("response = %+v", response)
 	}
 	if got["max_tokens"] != float64(4096) || len(got["system"].([]any)) != 1 {
@@ -241,6 +288,38 @@ func TestOpenAIWirePreservesMediaAndParallelToolCalls(t *testing.T) {
 	}
 	if len(response.ToolCalls) != 2 || response.Usage != nil {
 		t.Fatalf("response = %+v", response)
+	}
+}
+
+func TestOpenAIWirePreservesCacheUsage(t *testing.T) {
+	cases := []struct {
+		name, usage string
+		cached      *int
+	}{
+		{"standard zero", `,"prompt_tokens_details":{"cached_tokens":0}`, intPointer(0)},
+		{"deepseek hits", `,"prompt_cache_hit_tokens":12`, intPointer(12)},
+		{"unknown", "", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			doer := doerFunc(func(*http.Request) (*http.Response, error) {
+				raw := `{"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":20,"completion_tokens":3` + tc.usage + `}}`
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(raw))}, nil
+			})
+			invoker, err := NewProtocolInvoker(ModelConnection{BaseURL: "https://example.test/v1", APIKey: "demo"}, doer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err := invoker.Invoke(newGinContextForAgentTest(t), ModelRequest{ModelName: "test"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			u := result.Usage
+			if u == nil || u.InputTokens != 20 || u.OutputTokens != 3 ||
+				!reflect.DeepEqual(u.CachedInputTokens, tc.cached) {
+				t.Fatalf("unexpected usage: %+v", u)
+			}
+		})
 	}
 }
 

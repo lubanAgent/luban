@@ -9,9 +9,10 @@
 </head>
 <body>
   <header class="topbar">
-    <div class="brand"><span class="brandmark" aria-hidden="true">L</span><strong>Luban</strong><small>执行日志</small></div>
+    <div class="brand"><span class="brandmark" aria-hidden="true">鲁</span><strong>鲁班</strong><small>Trace</small></div>
     <div class="top-actions">
-      <span class="private-label"><span class="privacy-dot"></span>仅在本机解析 · 不上传数据</span>
+      <a class="top-button" id="backToRuns" href="../" hidden>‹ 返回执行记录</a>
+      <span class="private-label" id="privateLabel"><span class="privacy-dot"></span>仅在本机解析 · 不上传数据</span>
       <button class="top-button" id="toggleImport" type="button" aria-expanded="true" aria-controls="importPanel">导入日志</button>
     </div>
   </header>
@@ -33,30 +34,31 @@
     </div>
   </section>
   <main class="shell">
+    <section class="welcome" id="onlineStatus" role="status" hidden></section>
     <section class="welcome" id="welcome">
-      <div class="welcome-icon" aria-hidden="true">⌁</div>
       <h1>Trace 日志查看</h1>
       <p>粘贴 Luban Trace 日志，查看 Agent、模型调用和 Tool 的执行层级。没有日志时可用演示数据预览布局。</p>
       <button class="button-primary" id="welcomeDemo" type="button">预览演示 Trace</button>
     </section>
     <div id="workspace" hidden>
       <div class="overview-head">
-        <div><p class="eyebrow">Luban Trace</p><h1 class="page-title">Agent 执行记录</h1><p class="page-subtitle" id="runSubtitle"></p></div>
+        <div><h1 class="page-title">执行 Trace</h1><p class="page-subtitle" id="runSubtitle"></p></div>
         <span class="run-tag" id="runTag"></span>
       </div>
       <div class="metrics" id="metrics"></div>
+      <div id="modelUsage" class="model-usage" hidden></div>
       <div class="notice" id="notice"></div>
       <div class="board">
         <section class="panel trace-panel">
           <div class="trace-head">
             <div class="trace-head-top">
-              <div><strong>调用链</strong><small class="trace-caption">业务函数、Agent、模型、Skill 与 Tool</small></div>
+              <h2>调用链</h2>
               <div class="view-switch" role="group" aria-label="视图切换">
                 <button id="treeMode" class="active" type="button">调用树</button>
                 <button id="timelineMode" type="button">时间线</button>
               </div>
             </div>
-            <div class="run-selector"><strong>运行记录</strong><small id="runCount"></small>
+            <div class="run-selector" id="runSelector"><strong>运行记录</strong><small id="runCount"></small>
               <nav class="runs-list" id="runsList" aria-label="选择 Run"></nav>
             </div>
             <div class="trace-tools">
@@ -65,7 +67,7 @@
               <button class="text-button" id="collapseButton" type="button">全部收起</button>
             </div>
           </div>
-          <div class="column-head"><span id="nodeCount"></span><span class="ticks" id="ticks"></span></div>
+          <div class="column-head" id="columnHead"><span id="nodeCount"></span><span class="ticks" id="ticks"></span></div>
           <div class="tree" id="tree" role="tree" aria-label="Trace 执行树"></div>
         </section>
         <aside class="panel detail-panel">

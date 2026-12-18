@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/lubanAgent/luban/internal/logging"
 	luban "github.com/lubanAgent/luban/sdk"
 )
 
@@ -28,6 +30,12 @@ type jsonLogger struct {
 func NewJSONLogger(output io.Writer) Logger { return &jsonLogger{output: output} }
 
 func (l *jsonLogger) write(ctx *gin.Context, level, format string, args ...any) {
+	if logging.Installed() {
+		var severity slog.Level
+		_ = severity.UnmarshalText([]byte(level))
+		logging.Emit(luban.Context(ctx), severity, fmt.Sprintf(format, args...), slog.String("run_id", luban.RunID(ctx)))
+		return
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	_ = json.NewEncoder(l.output).Encode(map[string]any{"time": time.Now().Format(time.RFC3339Nano), "level": level, "msg": fmt.Sprintf(format, args...), "runId": luban.RunID(ctx)})

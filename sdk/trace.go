@@ -1,9 +1,20 @@
 package luban
 
 import (
+	"context"
 	"github.com/gin-gonic/gin"
 	internaltrace "github.com/lubanAgent/luban/sdk/internal/trace"
 )
+
+// ProgressEvent describes a real invocation transition. FlowIndex is zero-based
+// for Workflow nodes and -1 for other actions.
+type ProgressEvent = internaltrace.ProgressEvent
+
+// ObserveProgress attaches a lifecycle observer to a Run context. Observers can
+// be called concurrently and should return promptly.
+func ObserveProgress(ctx context.Context, observer func(ProgressEvent)) context.Context {
+	return internaltrace.ObserveProgress(ctx, observer)
+}
 
 // TraceEvent is a complete snapshot of one completed framework invocation.
 type TraceEvent = internaltrace.Event

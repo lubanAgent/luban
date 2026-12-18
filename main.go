@@ -2,17 +2,39 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"os"
 
 	"github.com/gin-gonic/gin"
 	"github.com/lubanAgent/luban/agents"
+	luban "github.com/lubanAgent/luban/internal/app"
 	"github.com/lubanAgent/luban/server"
 )
 
 func main() { os.Exit(run(os.Args[1:])) }
 
 func run(args []string) int {
+	if len(args) > 0 && args[0] == "platform" {
+		if len(args) > 2 || (len(args) == 2 && args[1] != "migrate") {
+			fmt.Fprintln(os.Stderr, "usage: luban platform [migrate]")
+			return 2
+		}
+		gin.SetMode(gin.ReleaseMode)
+		app, err := luban.New()
+		if err == nil {
+			if len(args) == 2 {
+				err = app.Migrate()
+			} else {
+				err = app.Run()
+			}
+		}
+		if err != nil {
+			log.Printf("platform: %v", err)
+			return 1
+		}
+		return 0
+	}
 	// Parse commands before loading configuration or initializing resources.
 	command, err := server.ParseCommand(args)
 	if err != nil {

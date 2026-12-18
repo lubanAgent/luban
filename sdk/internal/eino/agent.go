@@ -75,7 +75,7 @@ func NewAgent(ctx context.Context, config AgentConfig, invoker ModelInvoker, col
 		middleware, err := einoskill.NewMiddleware(ctx, &einoskill.Config{
 			Backend: backend,
 			CustomSystemPrompt: func(context.Context, string) string {
-				return "Use the skill tool to load an allowed Skill by name when its instructions are needed. Skill results contain only in-memory instructions; there is no filesystem or script access."
+				return "Use the skill tool to load an allowed Skill by name when its instructions are needed. Skill instructions are loaded separately. Use read_skill_file for bound Skill attachments when available."
 			},
 			CustomToolDescription: func(_ context.Context, skills []einoskill.FrontMatter) string {
 				var builder strings.Builder

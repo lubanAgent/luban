@@ -4,3 +4,8 @@ docs
 **/testdata
 *.log
 conf/*.local.*
+
+luban-admin.token
+luban-model.masterkey
+/conf/workspaces/
+.luban-key-*

@@ -6,10 +6,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"sync/atomic"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/lubanAgent/luban/internal/logging"
+	"github.com/lubanAgent/luban/internal/runworkspace"
 	internaleino "github.com/lubanAgent/luban/sdk/internal/eino"
 	"github.com/lubanAgent/luban/sdk/internal/executor"
 	internaltrace "github.com/lubanAgent/luban/sdk/internal/trace"
@@ -86,6 +90,9 @@ func (rt *Runtime) RunFrom(ctx *gin.Context, appKey, startFunc string, input any
 
 func (rt *Runtime) runFrom(ctx *gin.Context, appKey, startFunc string, requireStartFunc bool, input any) (result any, resultErr error) {
 	var data *runData
+	if ctx != nil {
+		clearGinKey(ctx, artifactsGinKey)
+	}
 	defer func() {
 		// Run's final trace callback may still read the data. Cleanup happens
 		// after that callback and invalidates all retained Gin copies.
@@ -143,13 +150,23 @@ func (rt *Runtime) runFrom(ctx *gin.Context, appKey, startFunc string, requireSt
 	if err != nil {
 		return nil, err
 	}
+	started := time.Now()
+	runID := slog.String("run_id", RunID(ctx))
+	logging.Emit(stdCtx, slog.LevelDebug, "run.started", runID)
+	defer func() {
+		logging.Emit(stdCtx, slog.LevelDebug, "run.finished", runID, logging.Duration(started), slog.Bool("ok", resultErr == nil))
+	}()
+	var writeTrace func(context.Context, internaltrace.Event)
 	if rt != nil && !isNilInterface(rt.traceWriter) {
-		stdCtx = internaltrace.Begin(stdCtx, RunID(ctx), func(current context.Context, event internaltrace.Event) {
+		writeTrace = func(current context.Context, event internaltrace.Event) {
 			ginCtx, lookupErr := ginContextFrom(current)
 			if lookupErr == nil {
 				rt.traceWriter.WriteTrace(ginCtx, event)
 			}
-		})
+		}
+	}
+	if writeTrace != nil || internaltrace.HasProgressObserver(stdCtx) {
+		stdCtx = internaltrace.Begin(stdCtx, RunID(ctx), writeTrace)
 		stdCtx, runSpan = internaltrace.Start(stdCtx, "run", appKey, nil, "",
 			traceNodeValue(nodeValue{Value: input, HasValue: true}))
 	}
@@ -162,9 +179,27 @@ func (rt *Runtime) runFrom(ctx *gin.Context, appKey, startFunc string, requireSt
 	if err := stdCtx.Err(); err != nil {
 		return nil, err
 	}
+	if rt == nil {
+		return nil, fmt.Errorf("luban: Runtime must not be nil")
+	}
 	snapshot, err := rt.loadSnapshot(appKey)
 	if err != nil {
 		return nil, err
+	}
+	// Keep ordinary in-memory SDK runs independent of filesystem access.
+	var workspace *runworkspace.Workspace
+	if rt.workspaceRoot != "" || rt.artifactStore != nil || len(snapshot.config.Artifacts) > 0 {
+		workspace, err = runworkspace.Open(rt.workspaceRoot, RunID(ctx))
+		if err != nil {
+			return nil, fmt.Errorf("luban: create execution workspace: %w", err)
+		}
+		defer func() {
+			if err := workspace.Close(); err != nil {
+				resultErr = errors.Join(resultErr, fmt.Errorf("luban: clean execution workspace: %w", err))
+			}
+		}()
+		runworkspace.Bind(ctx, workspace)
+		defer runworkspace.Bind(ctx, nil)
 	}
 	if err := stdCtx.Err(); err != nil {
 		return nil, err
@@ -294,6 +329,14 @@ func (rt *Runtime) runFrom(ctx *gin.Context, appKey, startFunc string, requireSt
 	if runErr != nil {
 		return nil, fmt.Errorf("luban: appKey %q: %w", appKey, runErr)
 	}
+	if workspace != nil {
+		refs, err := deliverArtifacts(stdCtx, workspace, RunID(ctx), rt.artifactStore, snapshot.config.Artifacts)
+		if err != nil {
+			workspace.Keep()
+			return nil, fmt.Errorf("产物交付失败: %w", err)
+		}
+		ctx.Set(artifactsGinKey, refs)
+	}
 	if !output.HasValue {
 		return map[string]any{}, nil
 	}
@@ -320,10 +363,6 @@ func traceNodeValue(value nodeValue) any {
 	default:
 		return item
 	}
-}
-
-func (rt *Runtime) validateFlowSignatures(flow []NodeConfig) error {
-	return rt.validateAgentFlowSignatures("", flow)
 }
 
 func (rt *Runtime) validateAgentFlowSignatures(appKey string, flow []NodeConfig) error {
@@ -407,8 +446,4 @@ func (rt *Runtime) callFunction(appKey string, index int, key string, ctx *gin.C
 		return nodeValue{}, fmt.Errorf("luban: appKey %q flow[%d] function %q: %w", appKey, index, key, err)
 	}
 	return nodeValue{Value: result.Value, HasValue: result.HasValue}, nil
-}
-
-func adaptInput(incoming nodeValue, target reflect.Type) (reflect.Value, error) {
-	return executor.AdaptInput(incoming.Value, incoming.HasValue, target)
 }

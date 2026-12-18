@@ -18,10 +18,12 @@ type HTTPDoer interface {
 // ModelConnection connects a project's models to one protocol endpoint.
 // An empty ModelList denotes the project's default connection.
 type ModelConnection struct {
-	ModelList []string `json:"modelList,omitempty" yaml:"modelList,omitempty"`
-	BaseURL   string   `json:"baseUrl" yaml:"baseUrl"`
-	APIKey    string   `json:"apiKey" yaml:"apiKey"`
-	Protocol  string   `json:"protocol,omitempty" yaml:"protocol,omitempty"`
+	// DisableDeepSeekThinking requests non-thinking mode on a DeepSeek OpenAI-compatible endpoint.
+	DisableDeepSeekThinking bool     `json:"-" yaml:"-"`
+	ModelList               []string `json:"modelList,omitempty" yaml:"modelList,omitempty"`
+	BaseURL                 string   `json:"baseUrl" yaml:"baseUrl"`
+	APIKey                  string   `json:"apiKey" yaml:"apiKey"`
+	Protocol                string   `json:"protocol,omitempty" yaml:"protocol,omitempty"`
 }
 
 type projectModelRoute struct {

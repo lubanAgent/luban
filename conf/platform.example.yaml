@@ -1,0 +1,29 @@
+# Copy to conf/platform.local.yaml or set LUBAN_CONFIG to a private copy.
+# Relative paths are resolved from the configuration file's directory.
+http:
+  address: "127.0.0.1:8080"
+  base_path: "/"
+  shutdown_timeout: 30s
+  local_workbench: false
+log:
+  level: info
+mysql:
+  address: "127.0.0.1:3306"
+  database: luban
+  user: luban
+  password_env: LUBAN_MYSQL_PASSWORD
+  # Use password_file instead of password_env for a mounted secret.
+workspace_root: workspaces
+# Optional. If omitted the service generates a local key on first use.
+# model_master_key_file: /run/secrets/luban-master-key
+models: []
+model_gateway_hosts: []
+mcp_allowed_hosts: []
+workflow_model_timeout: 2m
+
+# Optional private bucket. Without it, text workflows still work.
+# cos:
+#   bucket: example-1234567890
+#   region: ap-beijing
+#   secret_id_env: LUBAN_COS_SECRET_ID
+#   secret_key_env: LUBAN_COS_SECRET_KEY

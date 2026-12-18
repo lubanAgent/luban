@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"strings"
 	"sync"
 
 	"github.com/gin-gonic/gin"
@@ -114,7 +115,7 @@ func (rt *Runtime) runRequestAgent(
 		request.Output, internaleino.AgentScope{
 			AppKey: appKey, FlowIndex: flowIndex, Name: parentName,
 			ModelName: node.ModelName, Description: node.Description,
-		}, len(node.SubAgents) > 0,
+		}, len(node.SubAgents) > 0, node.DisableDeepSeekThinking,
 	)
 	if err != nil {
 		return nodeValue{}, fmt.Errorf("luban: appKey %q flow[%d] Agent setup: %w", appKey, flowIndex, err)
@@ -136,7 +137,7 @@ func (rt *Runtime) runRequestAgent(
 				AppKey: appKey, FlowIndex: flowIndex, Name: childName,
 				ModelName: child.ModelName, Description: child.Description,
 				IsSubAgent: true, SubAgentIndex: childIndex,
-			}, false,
+			}, false, false,
 		)
 		if err != nil {
 			return nodeValue{}, fmt.Errorf("luban: appKey %q flow[%d] subAgents[%d] setup: %w", appKey, flowIndex, childIndex, err)
@@ -213,11 +214,20 @@ func (rt *Runtime) makeEinoAgentConfig(
 	toolNames, skillNames []string,
 	output *OutputSpec,
 	scope internaleino.AgentScope,
-	isParent bool,
+	isParent, disableDeepSeekThinking bool,
 ) (internaleino.AgentConfig, internaleino.ModelInvoker, error) {
 	invoker, err := rt.modelFor(projectKey, modelName)
 	if err != nil {
 		return internaleino.AgentConfig{}, nil, err
+	}
+	if disableDeepSeekThinking {
+		model, ok := invoker.(*protocolModel)
+		if !ok || model.connection.Protocol != "openai" || !strings.HasPrefix(strings.ToLower(modelName), "deepseek-") {
+			return internaleino.AgentConfig{}, nil, fmt.Errorf("disabling DeepSeek thinking requires a DeepSeek OpenAI-compatible endpoint")
+		}
+		configured := *model
+		configured.connection.DisableDeepSeekThinking = true
+		invoker = &configured
 	}
 
 	agentTools := make([]internaleino.Tool, 0, len(toolNames))

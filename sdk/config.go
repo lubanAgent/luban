@@ -32,6 +32,7 @@ func (c *Config) UnmarshalJSON(data []byte) error {
 
 // AgentConfig describes an Agent and its ordered flow.
 type AgentConfig struct {
+	Artifacts   []string     `json:"artifacts,omitempty" yaml:"artifacts,omitempty"`
 	Description string       `json:"description,omitempty" yaml:"description,omitempty"`
 	ProjectKey  string       `json:"projectKey,omitempty" yaml:"projectKey,omitempty"`
 	Flow        []NodeConfig `json:"flow" yaml:"flow"`
@@ -42,15 +43,17 @@ type AgentConfig struct {
 // Exactly one of Func or ModelName is used by a valid node. MaxLoopCount is
 // nil when omitted or set to JSON/YAML null; the Runtime applies the default.
 type NodeConfig struct {
-	Description  string           `json:"description,omitempty" yaml:"description,omitempty"`
-	Func         string           `json:"func,omitempty" yaml:"func,omitempty"`
-	ModelName    string           `json:"modelName,omitempty" yaml:"modelName,omitempty"`
-	SystemPrompt string           `json:"systemPrompt,omitempty" yaml:"systemPrompt,omitempty"`
-	Temperature  *float64         `json:"temperature,omitempty" yaml:"temperature,omitempty"`
-	Tools        []string         `json:"tools,omitempty" yaml:"tools,omitempty"`
-	Skills       []string         `json:"skills,omitempty" yaml:"skills,omitempty"`
-	SubAgents    []SubAgentConfig `json:"subAgents,omitempty" yaml:"subAgents,omitempty"`
-	MaxLoopCount *int             `json:"maxLoopCount,omitempty" yaml:"maxLoopCount,omitempty"`
+	// DisableDeepSeekThinking applies only to this node's DeepSeek OpenAI-compatible calls.
+	DisableDeepSeekThinking bool             `json:"disableDeepSeekThinking,omitempty" yaml:"disableDeepSeekThinking,omitempty"`
+	Description             string           `json:"description,omitempty" yaml:"description,omitempty"`
+	Func                    string           `json:"func,omitempty" yaml:"func,omitempty"`
+	ModelName               string           `json:"modelName,omitempty" yaml:"modelName,omitempty"`
+	SystemPrompt            string           `json:"systemPrompt,omitempty" yaml:"systemPrompt,omitempty"`
+	Temperature             *float64         `json:"temperature,omitempty" yaml:"temperature,omitempty"`
+	Tools                   []string         `json:"tools,omitempty" yaml:"tools,omitempty"`
+	Skills                  []string         `json:"skills,omitempty" yaml:"skills,omitempty"`
+	SubAgents               []SubAgentConfig `json:"subAgents,omitempty" yaml:"subAgents,omitempty"`
+	MaxLoopCount            *int             `json:"maxLoopCount,omitempty" yaml:"maxLoopCount,omitempty"`
 }
 
 // SubAgentConfig describes a child Agent. Child Agents are limited to one

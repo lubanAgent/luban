@@ -64,6 +64,7 @@
     byId("toggleImport").setAttribute("aria-expanded", "false");
     message(`${result.accepted} 条事件 · ${state.groups.size} 次 Run · 跳过 ${result.skipped} 行非 Trace/无效日志`);
     render();
+    return true;
   }
   function clear() {
     byId("logInput").value = "";
@@ -116,10 +117,42 @@
     if (!usage.known) return "未提供";
     return `${count(usage.input + usage.output)}${usage.known < usage.models ? "（部分）" : ""}`;
   }
+  function usageCount(value, known, models) {
+    if (!known) return "未提供";
+    return count(value) + (known < models ? "（部分）" : "");
+  }
+  function renderModelUsage(entries) {
+    const section = byId("modelUsage");
+    const models = data.tokenUsageByModel(entries);
+    section.hidden = !models.length;
+    if (!models.length) return;
+    const table = element("table");
+    table.setAttribute("aria-label", "按模型统计 Token");
+    const header = element("tr");
+    for (const name of ["模型", "输入总 Token", "输出总 Token", "缓存命中 Token"]) {
+      const cell = element("th", name);
+      cell.scope = "col";
+      if (name === "缓存命中 Token") cell.title = "已包含在输入总 Token 中";
+      header.append(cell);
+    }
+    const head = element("thead");
+    head.append(header);
+    const body = element("tbody");
+    for (const model of models) {
+      const row = element("tr");
+      row.append(element("td", model.name),
+        element("td", usageCount(model.input, model.known, model.models)),
+        element("td", usageCount(model.output, model.known, model.models)),
+        element("td", usageCount(model.cached, model.cachedKnown, model.models)));
+      body.append(row);
+    }
+    table.append(head, body);
+    section.replaceChildren(table);
+  }
   function renderOverview(view) {
     const root = view.run?.event;
     byId("runSubtitle").textContent = root
-      ? `开始于 ${time(root.startedAt)} · ${view.entries.length} 条已收到的执行事件`
+      ? `开始于 ${time(root.startedAt)}`
       : `${view.entries.length} 条事件；Run 根事件缺失，无法确认整体状态与耗时`;
     const tag = byId("runTag");
     tag.textContent = `${state.demo ? "演示数据 · " : ""}${state.selectedRun}`;
@@ -132,10 +165,10 @@
       metric("Token", tokenText(data.tokenUsage(view.entries))),
       metric("已收到节点", view.entries.length),
     );
+    renderModelUsage(view.entries);
     const notice = byId("notice");
     notice.replaceChildren();
     if (view.warnings.length) {
-      notice.className = "notice";
       if (!root) {
         const last = view.entries[view.entries.length - 1]?.event;
         notice.append(element("strong",
@@ -146,9 +179,6 @@
       const list = element("ul");
       for (const warning of view.warnings) list.append(element("li", warning));
       notice.append(list);
-    } else {
-      notice.className = "notice info";
-      notice.textContent = "已收到的节点可以按父子关系重建；未写入日志的事件无法从页面推断。";
     }
     if (view.legacyTransfers) {
       notice.append(element("p",
@@ -164,8 +194,12 @@
     const target = byId("tree");
     target.replaceChildren();
     target.classList.toggle("timeline-mode", state.mode === "timeline");
-    byId("treeMode").classList.toggle("active", state.mode === "tree");
-    byId("timelineMode").classList.toggle("active", state.mode === "timeline");
+    byId("columnHead").classList.toggle("timeline-mode", state.mode === "timeline");
+    for (const mode of ["tree", "timeline"]) {
+      const control = byId(mode + "Mode");
+      control.classList.toggle("active", state.mode === mode);
+      control.setAttribute("aria-pressed", String(state.mode === mode));
+    }
     const query = byId("searchInput").value.trim().toLowerCase();
     const matches = entry => `${entry.event.name} ${entry.event.description || ""} ${data.displayName(entry.event)} ${entry.event.type} ${typeNames[entry.event.type] || ""} ${entry.event.agentName || ""}`
       .toLowerCase().includes(query);
@@ -368,6 +402,7 @@
     for (const [key, title] of [["overview", "概览"], ["input", "输入"], ["output", "输出"]]) {
       const button = element("button", title, state.detailTab === key ? "active" : "");
       button.type = "button";
+      button.setAttribute("aria-pressed", String(state.detailTab === key));
       button.addEventListener("click", () => { state.detailTab = key; renderDetail(entry); });
       tabs.append(button);
     }
@@ -379,7 +414,8 @@
       if (event.type === "model") {
         const tokenLine = element("div", undefined, "token-summary");
         tokenLine.append(metric("输入 Token", usage.known ? count(usage.input) : "未提供"),
-          metric("输出 Token", usage.known ? count(usage.output) : "未提供"));
+          metric("输出 Token", usage.known ? count(usage.output) : "未提供"),
+          metric("缓存命中 Token", usageCount(usage.cached, usage.cachedKnown, usage.models)));
         scroll.append(tokenLine);
       }
       const summary = element("p", event.description || `${typeNames[event.type] || event.type}：${event.name}`, "detail-summary");
@@ -460,4 +496,61 @@
       message(`读取配置文件失败：${error.message}`, true);
     }
   });
+
+  async function loadHostedRun(agent, run, revision) {
+    const status = byId("onlineStatus");
+    const back = byId("backToRuns");
+    if (/^[1-9]\d*$/.test(agent)) {
+      const versionPath = /^[1-9]\d*$/.test(revision) ? "/v/" + revision : "";
+      back.href = "../#/agents/" + agent + versionPath + "/runs";
+    }
+    const historyPath = query.get("back") || "";
+    if (/^#\/runs\/\d+\/[^/?#]+(?:\?[^#]*)?$/.test(historyPath)) {
+      back.href = "../" + historyPath;
+      back.textContent = "‹ 返回任务详情";
+    } else if (/^#\/(?:runs(?:\?[^#]*)?|agents\/\d+(?:\/v\/\d+)?\/runs)$/.test(historyPath)) {
+      back.href = "../" + historyPath;
+    }
+    back.hidden = false;
+    byId("runSelector").hidden = true;
+    byId("privateLabel").hidden = true;
+    byId("toggleImport").hidden = true;
+    byId("importPanel").hidden = true;
+    byId("welcome").hidden = true;
+    status.hidden = false;
+    status.textContent = "正在读取本次 Trace…";
+    if (!/^[1-9]\d*$/.test(agent) || !/^run_[a-f0-9]{32}$/.test(run)) {
+      status.textContent = "执行记录链接无效。";
+      return;
+    }
+    try {
+      const token = sessionStorage.getItem("luban.token:" + new URL("../", location.href).pathname);
+      const headers = token ? { Authorization: "Bearer " + token } : { "X-Luban-Workbench": "1" };
+      const attempt = query.get("attempt");
+      const suffix = attempt ? "?" + new URLSearchParams({ attempt }) : "";
+      const response = await fetch("../api/hosted/v1/agents/" + agent + "/runs/" + run + suffix, { headers });
+      if (!response.ok) {
+        status.textContent = response.status === 401 ? "当前访问缺少有效的工作台身份。" :
+          response.status === 403 || response.status === 404 ? "该执行记录不存在或当前身份无权查看。" :
+          "读取 Trace 失败，请刷新后重试。";
+        return;
+      }
+      const events = await response.json();
+      if (!Array.isArray(events) || !events.length) {
+        status.textContent = "这次执行暂时没有可查看的 Trace。";
+        return;
+      }
+      byId("logInput").value = JSON.stringify(events);
+      if (parse()) status.hidden = true;
+      else status.textContent = "这次执行的 Trace 无法解析。";
+      byId("logInput").value = "";
+    } catch {
+      status.textContent = "读取 Trace 失败，请刷新后重试。";
+    }
+  }
+
+  const query = new URLSearchParams(location.search);
+  if (location.pathname.endsWith("/trace/") && (query.has("agent") || query.has("run"))) {
+    loadHostedRun(query.get("agent") || "", query.get("run") || "", query.get("revision") || "");
+  }
 })();

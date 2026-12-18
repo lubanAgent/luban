@@ -2,6 +2,7 @@ package eino
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"sync"
@@ -122,6 +123,17 @@ func newBusinessEinoTool(businessTool Tool) (*einoToolAdapter, error) {
 	inputType := reflect.TypeOf(businessTool.Input)
 	if inputType == nil {
 		return nil, fmt.Errorf("Tool %q Input must return a struct or pointer to struct", businessTool.Name)
+	}
+	if raw, ok := businessTool.Input.(json.RawMessage); ok {
+		var params jsonschema.Schema
+		if err := json.Unmarshal(raw, &params); err != nil || params.Type != "object" {
+			return nil, fmt.Errorf("Tool %q needs an object input schema", businessTool.Name)
+		}
+		return &einoToolAdapter{
+			info:      &schema.ToolInfo{Name: businessTool.Name, Desc: businessTool.Description, ParamsOneOf: schema.NewParamsOneOfByJSONSchema(&params)},
+			inputType: reflect.TypeOf(json.RawMessage{}),
+			invoke:    func(_ context.Context, c *gin.Context, input any) (any, error) { return businessTool.Invoke(c, input) },
+		}, nil
 	}
 	schemaType := inputType
 	if schemaType.Kind() == reflect.Pointer {

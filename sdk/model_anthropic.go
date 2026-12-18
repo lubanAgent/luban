@@ -87,10 +87,10 @@ func (m *protocolModel) invokeAnthropic(ctx *gin.Context, request ModelRequest) 
 		} `json:"content"`
 		StopReason string `json:"stop_reason"`
 		Usage      *struct {
-			InputTokens         int `json:"input_tokens"`
-			OutputTokens        int `json:"output_tokens"`
-			CacheReadTokens     int `json:"cache_read_input_tokens"`
-			CacheCreationTokens int `json:"cache_creation_input_tokens"`
+			InputTokens         int  `json:"input_tokens"`
+			OutputTokens        int  `json:"output_tokens"`
+			CacheReadTokens     *int `json:"cache_read_input_tokens"`
+			CacheCreationTokens int  `json:"cache_creation_input_tokens"`
 		} `json:"usage"`
 	}
 	if err := m.post(ctx, modelEndpoint(m.connection.BaseURL, "anthropic"), payload, &response); err != nil {
@@ -119,7 +119,11 @@ func (m *protocolModel) invokeAnthropic(ctx *gin.Context, request ModelRequest) 
 	}
 	if response.Usage != nil {
 		usage := response.Usage
-		result.Usage = &ModelUsage{InputTokens: usage.InputTokens + usage.CacheReadTokens + usage.CacheCreationTokens, OutputTokens: usage.OutputTokens}
+		input := usage.InputTokens + usage.CacheCreationTokens
+		if usage.CacheReadTokens != nil {
+			input += *usage.CacheReadTokens
+		}
+		result.Usage = &ModelUsage{InputTokens: input, OutputTokens: usage.OutputTokens, CachedInputTokens: usage.CacheReadTokens}
 	}
 	return result, nil
 }

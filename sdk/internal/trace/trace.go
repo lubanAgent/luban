@@ -69,10 +69,14 @@ func Start(ctx context.Context, kind, name string, index *int, agentName string,
 	s := &Span{ctx: ctx, started: now, event: Event{
 		Version: 1, RunID: rec.runID, SpanID: id, ParentSpanID: parent,
 		Type: kind, Name: name, FlowIndex: index, AgentName: agentName,
-		StartedAt: now, Input: Snapshot(input),
+		StartedAt: now,
 	}}
 	if len(description) > 0 {
 		s.event.Description = description[0]
+	}
+	s.reportProgress("running")
+	if rec.write != nil {
+		s.event.Input = Snapshot(input)
 	}
 	return context.WithValue(ctx, parentKey{}, id), s
 }
@@ -145,7 +149,6 @@ func (s *Span) End(output any, status string, err error) {
 		return
 	}
 	s.event.DurationNs = time.Since(s.started).Nanoseconds()
-	s.event.Output = Snapshot(output)
 	s.event.Status = status
 	if err != nil {
 		s.event.Error = err.Error()
@@ -156,10 +159,12 @@ func (s *Span) End(output any, status string, err error) {
 	if s.event.Status == "" {
 		s.event.Status = "success"
 	}
+	s.reportProgress(s.event.Status)
 	rec, _ := s.ctx.Value(recorderKey{}).(*recorder)
 	if rec == nil || rec.write == nil {
 		return
 	}
+	s.event.Output = Snapshot(output)
 	// Diagnostics cannot change an application result.
 	defer func() { _ = recover() }()
 	rec.write(s.ctx, s.event)

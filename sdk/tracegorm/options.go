@@ -112,5 +112,5 @@ func validText(value string, max int) bool {
 
 func logWriteError(e WriteError) {
 	slog.Error("luban_trace_storage", "operation", e.Operation, "runId", e.RunID,
-		"spanId", e.SpanID, "eventCount", e.EventCount, "error", e.Err)
+		"spanId", e.SpanID, "eventCount", e.EventCount)
 }

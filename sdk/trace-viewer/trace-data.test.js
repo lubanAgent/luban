@@ -1,7 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { parseLogs, readConfig, describeEvents, buildRun, displayName, formatValue,
-  expandJSONValue, tokenUsage, demoLog } = require("./trace-data.js");
+  expandJSONValue, tokenUsage, tokenUsageByModel, demoLog } = require("./trace-data.js");
 
 function event(spanId, parentSpanId = "", overrides = {}) {
   return {
@@ -122,19 +122,21 @@ test("tokens come only from real model responses and mark missing usage", () => 
   const view = buildRun([
     event("s_1", "", { type: "run" }),
     event("s_2", "s_1", { type: "agent", name: "agent" }),
-    event("s_3", "s_2", { type: "model", output: {
-      usage: { inputTokens: 21, outputTokens: 9 },
+    event("s_3", "s_2", { type: "model", name: "model-a", output: {
+      usage: { inputTokens: 21, outputTokens: 9, cachedInputTokens: 0 },
     } }),
-    event("s_4", "s_2", { type: "model", output: {} }),
+    event("s_4", "s_2", { type: "model", name: "model-b", output: {} }),
     event("s_5", "s_1", { type: "tool", output: {
       usage: { inputTokens: 1000, outputTokens: 1000 },
     } }),
   ]);
-  assert.deepEqual(tokenUsage(view.entries), { input: 21, output: 9, known: 1, models: 2 });
+  assert.deepEqual(tokenUsage(view.entries), { input: 21, output: 9, known: 1, cached: 0, cachedKnown: 1, models: 2 });
   assert.deepEqual(tokenUsage(view.entries, view.entries[1]),
-    { input: 21, output: 9, known: 1, models: 2 });
+    { input: 21, output: 9, known: 1, cached: 0, cachedKnown: 1, models: 2 });
   assert.deepEqual(tokenUsage(view.entries, view.entries[4]),
-    { input: 0, output: 0, known: 0, models: 0 });
+    { input: 0, output: 0, known: 0, cached: 0, cachedKnown: 0, models: 0 });
+  assert.deepEqual(tokenUsageByModel(view.entries).map(model => [model.name, model.input, model.output, model.known]),
+    [["model-a", 21, 9, 1], ["model-b", 0, 0, 0]]);
 });
 
 test("older logs gain configured business descriptions without changing technical identity", () => {

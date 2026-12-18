@@ -82,6 +82,12 @@ func loadAssets(assets fs.FS) (assetsSnapshot, error) {
 		}
 		file := path.Join("agents", key, "agent.json")
 		raw, err := fs.ReadFile(assets, file)
+		if errors.Is(err, fs.ErrNotExist) {
+			// A workbench-only Go package need not define a static Agent.
+			if info, e := fs.Stat(assets, path.Join("agents", key, "register.go")); e == nil && info.Mode().IsRegular() {
+				continue
+			}
+		}
 		if err != nil {
 			return result, fmt.Errorf("read %s: %w", file, err)
 		}

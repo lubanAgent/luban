@@ -78,6 +78,8 @@ type ModelResponse struct {
 type ModelUsage struct {
 	InputTokens  int `json:"inputTokens"`
 	OutputTokens int `json:"outputTokens"`
+	// CachedInputTokens is the reported cache hit count, a subset of InputTokens.
+	CachedInputTokens *int `json:"cachedInputTokens,omitempty"`
 }
 
 // ToolCall is one tool requested by the model.

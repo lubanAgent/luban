@@ -77,12 +77,6 @@ type lessonReviewResult struct {
 	Problems []string `json:"problems"`
 }
 
-type agentSkill struct {
-	Name        string
-	Description string
-	Content     string
-}
-
 type dynamicAgentSkillBackend struct {
 	listCalls int
 	getCalls  int

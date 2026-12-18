@@ -36,12 +36,6 @@ func (runtimeTestTool) Invoke(*gin.Context, any) (any, error) {
 	return nil, nil
 }
 
-type runtimeTestSkill struct {
-	Name        string
-	Description string
-	Content     string
-}
-
 type runtimeConcreteError struct{}
 
 func (runtimeConcreteError) Error() string { return "concrete error" }

@@ -1,0 +1,78 @@
+# 从源码运行鲁班工作台
+
+根目录只有一个服务入口 [main.go](../main.go)。工作台、API、后台任务和 Trace 查看器随同一 Go 程序构建。页面源文件在 [internal/app/web/static](../internal/app/web/static)，通过 Go embed 打包，修改页面后重新构建即可。原有静态 Agent 服务、CLI 和工作台共用 SDK。
+
+## 首次启动
+
+准备 Go 1.25 或以上版本和独立的 MySQL 库。使用 utf8mb4。初次安装和升级账户需要建表及变更结构的权限，日常运行账户只需访问业务数据和读取表结构。迁移会修改已有结构，升级前请备份。请勿让两个部署共用一个工作台库。
+
+```sh
+cp conf/platform.example.yaml conf/platform.local.yaml
+# 修改本地副本中的 MySQL 地址、库名、用户名，通过环境或挂载文件提供密码
+go build -trimpath -o luban .
+./luban platform migrate
+./luban platform
+```
+
+- 可以用 `LUBAN_CONFIG` 指向其他 YAML。默认读取 `conf/platform.local.yaml`。配置中的相对路径从配置文件所在目录解析。`mysql.password_env` 填环境变量名，也可以改用 `password_file`。避免在命令行传入密码。
+- `platform migrate` 安装管理表和 Trace 表，初始化管理员及内置工具。可重复执行。首次安装会在配置目录生成 `luban-admin.token`，也可提前通过 `LUBAN_BOOTSTRAP_TOKEN` 提供至少 32 个字符的随机凭据。已有管理员时重新迁移不会重置凭据。
+- 默认在 [本地工作台](http://127.0.0.1:8080/) 输入成员凭据登录。当前标签页使用 sessionStorage，退出时清除。API 使用 `Authorization: Bearer <成员凭据>`。仅限本机调试时可在回环地址显式开启 `local_workbench`，该模式下同机浏览器可使用管理员身份。部署到网络时请保持关闭，使用 TLS 和受控访问入口。
+- `address` 是 Web 监听地址。`base_path` 是页面和 API 的共同前缀。设为 `/lab` 时访问 `/lab/`，探活为 `/lab/ready`，API 从 `/lab/api/hosted/v1` 开始。`shutdown_timeout` 控制收到退出信号后等待 HTTP 请求的时间。
+- 运行账户需要独占可写的 `workspace_root`，目录权限为 0700。模型、MCP 和任务密文需要稳定的主密钥。默认首次使用时在配置目录生成 `luban-model.masterkey`。在只读配置环境提前挂载 `model_master_key_file`，内容为 32 字节随机密钥的 Base64 编码。备份密钥并限制读取权限，丢失密钥将导致历史密文无法解密。
+- 首次部署可用 `models` 预置模型名，也可以由管理员在页面登记模型及协议。在 `model_gateway_hosts` 中列出允许访问的精确主机名，显式端口也需匹配。例 `["gateway.example.org:8443"]`。在智能体中填写网关地址和 API Key。OpenAI 工作台支持根地址、`/v1` 和完整的 `/v1/chat/completions` 地址。独立 SDK 按传入的 OpenAI 端点原样发送。MCP 由 `mcp_allowed_hosts` 单独控制。
+- 不配置 COS 时可以使用纯文本和函数。附件及需归档文件的任务需要私有桶。示例中的凭据可以改用 `secret_id_file`、`secret_key_file`。不要提交本地凭据、工作目录或包含真实输入的 Trace。
+
+## 新增 Agent、Tool 和函数
+
+```text
+agents/
+  workbench.go                工作台可用实现清单
+  summary/
+    agent.json                静态 Agent 的配置
+    functions/normalize.go    工作流函数
+    tools/count.go            模型可调用的工具
+    register.go               业务包登记
+```
+
+**在页面创建的 Agent** 由工作台保存配置和修订，不会在源码目录生成文件。纯页面编排可直接在智能体管理中完成。
+
+**新增 Go 实现** 时复制 [summary 的登记方式](../agents/summary/register.go)，在 `agents/<业务名>/` 下编写实现，在 [agents/workbench.go](../agents/workbench.go) 中调用该包的 `Register`，重新编译。仅工作台使用的扩展包可以省略 `agent.json`。函数和工具各自使用全局唯一的实现名，只有允许工作台作者使用的代码才应加入清单。数据库登记决定哪些条目可供当前用户选择和绑定。涉及业务资源的权限校验应由实现本身负责。
+
+1. 无模型试跑。到能力管理登记函数，函数标识填 `normalize_text`。创建一个使用文本输入的智能体，添加一个函数节点并选中该函数。保存修订，输入 `hello    鲁班` 试跑，得到 `hello 鲁班`。实现见 [normalize.go](../agents/summary/functions/normalize.go)。
+2. 工具调用。在能力管理登记 Tool，工具名填 `count_text`，添加字符串输入参数 `text`。在模型节点绑定工具，选择支持工具调用的模型并配置网关。要求模型用工具统计 `鲁班✨` 的 Unicode 码点数。若模型发起调用，在 Trace 中可核对参数和工具返回值 `3`。实现见 [count.go](../agents/summary/tools/count.go)。
+3. 修改 Go 代码需重新构建和发布。页面保存的是编排修订，历史修订不会冻结 Go 二进制。需要兼容旧行为时使用版本化的实现名，并保留旧实现。
+
+**静态 Agent** 沿用 `agents/<业务名>/agent.json`、`skills/` 和 [agents/imports.go](../agents/imports.go) 的 SDK 注册流程。`go run .` 和原有 CLI 仍读取 `conf/luban.yaml`。静态配置与工作台数据独立管理，不会自动相互导入。
+
+## 四项可选 Hook
+
+在 [main.go](../main.go) 的 `platform` 分支修改 `luban.New()`。`luban` 是本仓库 `internal/app` 的导入别名。只换日志时，增加 `log/slog` 导入并修改一处构造调用即可。
+
+```go
+logger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+app, err := luban.New(luban.WithLogger(logger.LogAttrs))
+```
+
+也可以组合选项。所有选项均可省略。重复传入同一项、nil 或接口中的空指针会报错。
+
+```go
+app, err := luban.New(
+    luban.WithLogger(logger.LogAttrs),
+    luban.WithCOS(store),
+    luban.WithModelHTTPClient(client),
+    luban.WithDB(db),
+)
+```
+
+| 选项 | 默认行为 | 实现约定 |
+| --- | --- | --- |
+| `WithLogger` | 平台结构化日志写 stderr，按 `log.level` 过滤 | 接收 `func(context.Context, slog.Level, string, ...slog.Attr)`。进程内 Web、Worker、SDK 已创建的 Runtime、默认 log 和 slog 共用最新接收器。独立进程、浏览器和 Trace 存储保持独立。使用并发安全的独立日志实例，回调中调用默认日志会递归。 |
+| `WithCOS` | 未配置时禁用附件，配置后用腾讯云 COS | 实现 [Store](../internal/app/skill/files.go) 的 Upload、Read、GetURL、Delete。保留 `cos.bucket`，可去掉地域和凭据。平台生成路径、计算摘要和检查大小。适配器绑定私有桶，限制读取大小，签发短期 HTTPS 链接。 |
+| `WithModelHTTPClient` | 使用 SDK 标准 HTTP 客户端，Workflow 支持配置超时 | 实现 `Do(*http.Request) (*http.Response, error)`。仅处理工作台 Loop 和 Workflow 的大模型请求。保留请求上下文、方法、URL、头、正文和原始状态，返回可关闭的 Body。自行设置超时并禁止自动重定向和重试。业务 API、MCP、COS、Web 监听均独立。 |
+| `WithDB` | 根据 `mysql` 连接 MySQL | 提供指向工作台库的根 `*gorm.DB`，使用 MySQL、parseTime、utf8mb4 和 UTC 会话。不要传事务或带查询条件的句柄。可省略 `mysql`。迁移和运行使用同一选项，平台派生独立会话，复用外部池。 |
+
+外部传入的资源由调用方初始化并在运行结束后关闭。平台自行创建的连接池和 COS 客户端由平台释放。Hook 的定义和校验见 [options.go](../internal/app/options.go)。业务调用其他服务时请直接在业务包中管理自己的客户端。
+
+## 验证
+
+`make check` 执行格式、依赖、单元测试、竞态、静态检查及构建。`node --test sdk/trace-viewer/trace-data.test.js` 验证 Trace 数据解析。MySQL 集成测试需要先在专用测试库执行迁移，再设置 `LUBAN_TEST_MYSQL_DSN`，包含 `parseTime=true&charset=utf8mb4` 并使用 UTC 会话。测试会创建数据，请勿使用生产库。

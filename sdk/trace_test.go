@@ -51,7 +51,7 @@ func TestTraceRunCapturesModelUsage(t *testing.T) {
 		}}}}},
 		Models: map[string]ModelInvoker{"model": &scriptedInvoker{responses: []ModelResponse{{
 			Content: []ModelPart{{Type: PartText, Text: "ok"}},
-			Usage:   &ModelUsage{InputTokens: 23, OutputTokens: 4},
+			Usage:   &ModelUsage{InputTokens: 23, OutputTokens: 4, CachedInputTokens: intPointer(0)},
 		}}}},
 		TraceWriter: writer,
 	})
@@ -77,7 +77,8 @@ func TestTraceRunCapturesModelUsage(t *testing.T) {
 		if err := json.Unmarshal(event.Output, &output); err != nil {
 			t.Fatal(err)
 		}
-		if output.Usage == nil || output.Usage.InputTokens != 23 || output.Usage.OutputTokens != 4 {
+		if output.Usage == nil || output.Usage.InputTokens != 23 || output.Usage.OutputTokens != 4 ||
+			output.Usage.CachedInputTokens == nil || *output.Usage.CachedInputTokens != 0 {
 			t.Fatalf("model trace lost tokens: %s", event.Output)
 		}
 		return

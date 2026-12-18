@@ -30,6 +30,8 @@ type Options struct {
 	Skills        map[string]map[string]Skill
 	SkillBackends map[string]SkillBackend
 	TraceWriter   TraceWriter
+	WorkspaceRoot string
+	ArtifactStore ArtifactStore
 }
 
 // Runtime holds immutable business registrations and configuration snapshots.
@@ -44,6 +46,8 @@ type Runtime struct {
 	databases       map[string]*gorm.DB
 	resources       map[string]any
 	traceWriter     TraceWriter
+	workspaceRoot   string
+	artifactStore   ArtifactStore
 
 	registerMu      sync.Mutex
 	registerAttempt bool
@@ -66,6 +70,18 @@ type registeredTool struct {
 // New creates a Runtime and copies the supplied configuration and model map.
 // Business functions, Tools, and Skills are added with Register.
 func New(options Options) (*Runtime, error) {
+	return newRuntime(options, true)
+}
+
+// NewIsolated constructs a Runtime with only explicit registrations.
+func NewIsolated(options Options) (*Runtime, error) {
+	if len(options.Skills) != 0 {
+		return nil, fmt.Errorf("luban: register isolated skills explicitly")
+	}
+	return newRuntime(options, false)
+}
+
+func newRuntime(options Options, includePackageRegistry bool) (*Runtime, error) {
 	resources, err := copyResources(options.Resources)
 	if err != nil {
 		return nil, err
@@ -128,9 +144,12 @@ func New(options Options) (*Runtime, error) {
 		}
 		skillBackends[key] = backend
 	}
-	agents, err := registeredAgentSnapshot(options.Skills)
-	if err != nil {
-		return nil, err
+	var agents map[string]agentRegistry
+	if includePackageRegistry {
+		agents, err = registeredAgentSnapshot(options.Skills)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	return &Runtime{
@@ -143,6 +162,8 @@ func New(options Options) (*Runtime, error) {
 		databases:       databases,
 		resources:       resources,
 		traceWriter:     options.TraceWriter,
+		workspaceRoot:   options.WorkspaceRoot,
+		artifactStore:   options.ArtifactStore,
 		funcs:           make(map[string]registeredFunction),
 		tools:           make(map[string]registeredTool),
 		skills:          make(map[string]Skill),

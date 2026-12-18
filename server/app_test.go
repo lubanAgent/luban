@@ -343,3 +343,17 @@ func TestRegistrationSurvivesTrimpathBuild(t *testing.T) {
 		t.Fatalf("trimpath startup = %v\n%s", err, output)
 	}
 }
+
+func TestWorkbenchPackageWithoutStaticAgent(t *testing.T) {
+	files := fixture(t)
+	files["agents/newfeature/register.go"] = &fstest.MapFile{Data: []byte("package newfeature")}
+	app, err := server.New(server.Options{Assets: files})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.Close()
+	files["agents/newfeature/agent.json"] = &fstest.MapFile{Data: []byte("bad")}
+	if _, err := server.New(server.Options{Assets: files}); err == nil {
+		t.Fatal("invalid static configuration ignored")
+	}
+}

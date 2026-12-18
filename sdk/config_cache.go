@@ -134,18 +134,19 @@ func (rt *Runtime) internalConfigRegistry(appKey string) internalconfig.Registry
 }
 
 func toInternalAgentConfig(agent AgentConfig) internalconfig.AgentConfig {
-	result := internalconfig.AgentConfig{Description: agent.Description, ProjectKey: agent.ProjectKey, Flow: make([]internalconfig.NodeConfig, len(agent.Flow))}
+	result := internalconfig.AgentConfig{Artifacts: append([]string(nil), agent.Artifacts...), Description: agent.Description, ProjectKey: agent.ProjectKey, Flow: make([]internalconfig.NodeConfig, len(agent.Flow))}
 	for i, node := range agent.Flow {
 		converted := internalconfig.NodeConfig{
-			Description:  node.Description,
-			Func:         node.Func,
-			ModelName:    node.ModelName,
-			SystemPrompt: node.SystemPrompt,
-			Temperature:  cloneFloat64(node.Temperature),
-			Tools:        append([]string(nil), node.Tools...),
-			Skills:       append([]string(nil), node.Skills...),
-			MaxLoopCount: cloneInt(node.MaxLoopCount),
-			SubAgents:    make([]internalconfig.SubAgentConfig, len(node.SubAgents)),
+			DisableDeepSeekThinking: node.DisableDeepSeekThinking,
+			Description:             node.Description,
+			Func:                    node.Func,
+			ModelName:               node.ModelName,
+			SystemPrompt:            node.SystemPrompt,
+			Temperature:             cloneFloat64(node.Temperature),
+			Tools:                   append([]string(nil), node.Tools...),
+			Skills:                  append([]string(nil), node.Skills...),
+			MaxLoopCount:            cloneInt(node.MaxLoopCount),
+			SubAgents:               make([]internalconfig.SubAgentConfig, len(node.SubAgents)),
 		}
 		for j, child := range node.SubAgents {
 			converted.SubAgents[j] = internalconfig.SubAgentConfig{
@@ -165,18 +166,19 @@ func toInternalAgentConfig(agent AgentConfig) internalconfig.AgentConfig {
 }
 
 func fromInternalAgentConfig(agent internalconfig.AgentConfig) AgentConfig {
-	result := AgentConfig{Description: agent.Description, ProjectKey: agent.ProjectKey, Flow: make([]NodeConfig, len(agent.Flow))}
+	result := AgentConfig{Artifacts: append([]string(nil), agent.Artifacts...), Description: agent.Description, ProjectKey: agent.ProjectKey, Flow: make([]NodeConfig, len(agent.Flow))}
 	for i, node := range agent.Flow {
 		converted := NodeConfig{
-			Description:  node.Description,
-			Func:         node.Func,
-			ModelName:    node.ModelName,
-			SystemPrompt: node.SystemPrompt,
-			Temperature:  cloneFloat64(node.Temperature),
-			Tools:        append([]string(nil), node.Tools...),
-			Skills:       append([]string(nil), node.Skills...),
-			MaxLoopCount: cloneInt(node.MaxLoopCount),
-			SubAgents:    make([]SubAgentConfig, len(node.SubAgents)),
+			DisableDeepSeekThinking: node.DisableDeepSeekThinking,
+			Description:             node.Description,
+			Func:                    node.Func,
+			ModelName:               node.ModelName,
+			SystemPrompt:            node.SystemPrompt,
+			Temperature:             cloneFloat64(node.Temperature),
+			Tools:                   append([]string(nil), node.Tools...),
+			Skills:                  append([]string(nil), node.Skills...),
+			MaxLoopCount:            cloneInt(node.MaxLoopCount),
+			SubAgents:               make([]SubAgentConfig, len(node.SubAgents)),
 		}
 		for j, child := range node.SubAgents {
 			converted.SubAgents[j] = SubAgentConfig{
@@ -204,7 +206,7 @@ func cloneConfig(src Config) Config {
 }
 
 func cloneAgentConfig(src AgentConfig) AgentConfig {
-	dst := AgentConfig{Description: src.Description, ProjectKey: src.ProjectKey, Flow: make([]NodeConfig, len(src.Flow))}
+	dst := AgentConfig{Artifacts: append([]string(nil), src.Artifacts...), Description: src.Description, ProjectKey: src.ProjectKey, Flow: make([]NodeConfig, len(src.Flow))}
 	for i, node := range src.Flow {
 		dst.Flow[i] = cloneNodeConfig(node)
 	}

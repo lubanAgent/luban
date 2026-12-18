@@ -79,6 +79,7 @@ func modelResponseToInternal(response ModelResponse) internaleino.ModelResponse 
 	if response.Usage != nil {
 		result.Usage = &internaleino.ModelUsage{
 			InputTokens: response.Usage.InputTokens, OutputTokens: response.Usage.OutputTokens,
+			CachedInputTokens: cloneInt(response.Usage.CachedInputTokens),
 		}
 	}
 	for _, part := range response.Content {

@@ -10,21 +10,23 @@ type Config struct {
 }
 
 type AgentConfig struct {
+	Artifacts   []string `json:"artifacts,omitempty" yaml:"artifacts,omitempty"`
 	Description string
 	ProjectKey  string
 	Flow        []NodeConfig
 }
 
 type NodeConfig struct {
-	Description  string
-	Func         string
-	ModelName    string
-	SystemPrompt string
-	Temperature  *float64
-	Tools        []string
-	Skills       []string
-	SubAgents    []SubAgentConfig
-	MaxLoopCount *int
+	DisableDeepSeekThinking bool
+	Description             string
+	Func                    string
+	ModelName               string
+	SystemPrompt            string
+	Temperature             *float64
+	Tools                   []string
+	Skills                  []string
+	SubAgents               []SubAgentConfig
+	MaxLoopCount            *int
 }
 
 type SubAgentConfig struct {
@@ -73,7 +75,7 @@ func ValidateAndSnapshot(appKey string, agent AgentConfig, registry Registry) (S
 			return Snapshot{}, fmt.Errorf("luban: appKey %q %s mixes func and modelName", appKey, location)
 		}
 		if node.Func != "" {
-			if node.SystemPrompt != "" || node.Temperature != nil || len(node.Tools) > 0 ||
+			if node.SystemPrompt != "" || node.Temperature != nil || node.DisableDeepSeekThinking || len(node.Tools) > 0 ||
 				len(node.Skills) > 0 || len(node.SubAgents) > 0 || node.MaxLoopCount != nil {
 				return Snapshot{}, fmt.Errorf("luban: appKey %q %s business node has Agent-only fields", appKey, location)
 			}
@@ -157,7 +159,7 @@ func collectSkills(
 }
 
 func cloneAgent(src AgentConfig) AgentConfig {
-	dst := AgentConfig{Description: src.Description, ProjectKey: src.ProjectKey, Flow: make([]NodeConfig, len(src.Flow))}
+	dst := AgentConfig{Artifacts: append([]string(nil), src.Artifacts...), Description: src.Description, ProjectKey: src.ProjectKey, Flow: make([]NodeConfig, len(src.Flow))}
 	for i, node := range src.Flow {
 		dst.Flow[i] = cloneNode(node)
 	}

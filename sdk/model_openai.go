@@ -42,6 +42,9 @@ func (m *protocolModel) invokeOpenAI(ctx *gin.Context, request ModelRequest) (Mo
 		messages = append(messages, converted)
 	}
 	payload := map[string]any{"model": request.ModelName, "messages": messages}
+	if m.connection.DisableDeepSeekThinking {
+		payload["thinking"] = map[string]string{"type": "disabled"}
+	}
 	if request.Temperature != nil {
 		payload["temperature"] = *request.Temperature
 	}
@@ -77,8 +80,12 @@ func (m *protocolModel) invokeOpenAI(ctx *gin.Context, request ModelRequest) (Mo
 			FinishReason string `json:"finish_reason"`
 		} `json:"choices"`
 		Usage *struct {
-			PromptTokens     int `json:"prompt_tokens"`
-			CompletionTokens int `json:"completion_tokens"`
+			PromptTokens     int  `json:"prompt_tokens"`
+			CompletionTokens int  `json:"completion_tokens"`
+			CacheHitTokens   *int `json:"prompt_cache_hit_tokens"`
+			PromptDetails    struct {
+				CachedTokens *int `json:"cached_tokens"`
+			} `json:"prompt_tokens_details"`
 		} `json:"usage"`
 	}
 	if err := m.post(ctx, modelEndpoint(m.connection.BaseURL, "openai"), payload, &response); err != nil {
@@ -119,7 +126,12 @@ func (m *protocolModel) invokeOpenAI(ctx *gin.Context, request ModelRequest) (Mo
 		result.ToolCalls = append(result.ToolCalls, ToolCall{ID: call.ID, Name: call.Function.Name, Arguments: call.Function.Arguments})
 	}
 	if response.Usage != nil {
-		result.Usage = &ModelUsage{InputTokens: response.Usage.PromptTokens, OutputTokens: response.Usage.CompletionTokens}
+		usage := response.Usage
+		cached := usage.PromptDetails.CachedTokens
+		if cached == nil {
+			cached = usage.CacheHitTokens
+		}
+		result.Usage = &ModelUsage{InputTokens: usage.PromptTokens, OutputTokens: usage.CompletionTokens, CachedInputTokens: cached}
 	}
 	return result, nil
 }

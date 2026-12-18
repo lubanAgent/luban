@@ -288,9 +288,13 @@
       }
       return false;
     });
-    let input = 0, output = 0, known = 0;
+    let input = 0, output = 0, known = 0, cached = 0, cachedKnown = 0;
     for (const entry of models) {
       const usage = entry.event.output?.usage;
+      if (Number.isSafeInteger(usage?.cachedInputTokens) && usage.cachedInputTokens >= 0) {
+        cached += usage.cachedInputTokens;
+        cachedKnown++;
+      }
       if (!usage || !Number.isSafeInteger(usage.inputTokens) ||
           !Number.isSafeInteger(usage.outputTokens) ||
           usage.inputTokens < 0 || usage.outputTokens < 0) continue;
@@ -298,7 +302,18 @@
       output += usage.outputTokens;
       known++;
     }
-    return { input, output, known, models: models.length };
+    return { input, output, known, cached, cachedKnown, models: models.length };
+  }
+
+  function tokenUsageByModel(entries) {
+    const models = new Map();
+    for (const entry of entries) {
+      if (entry.event.type !== "model") continue;
+      const name = entry.event.name;
+      if (!models.has(name)) models.set(name, []);
+      models.get(name).push(entry);
+    }
+    return [...models].map(([name, calls]) => ({ name, ...tokenUsage(calls) }));
   }
 
   function demoLog() {
@@ -325,5 +340,5 @@
   }
 
   return { parseLogs, readConfig, describeEvents, buildRun, displayName, formatValue,
-    expandJSONValue, tokenUsage, demoLog };
+    expandJSONValue, tokenUsage, tokenUsageByModel, demoLog };
 });

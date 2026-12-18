@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/lubanAgent/luban/internal/logging"
 )
 
 const maxModelResponseBytes = 16 << 20
@@ -19,6 +22,11 @@ func (e modelTransportError) Error() string { return "model HTTP transport faile
 func (e modelTransportError) Unwrap() error { return e.cause }
 
 func (m *protocolModel) post(ctx *gin.Context, endpoint string, payload any, response any) (resultErr error) {
+	started := time.Now()
+	status := 0
+	defer func() {
+		logging.Emit(Context(ctx), slog.LevelDebug, "model.completed", slog.String("run_id", RunID(ctx)), slog.Int("status", status), logging.Duration(started), slog.Bool("ok", resultErr == nil))
+	}()
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			resultErr = fmt.Errorf("model HTTPDoer panicked")
@@ -59,8 +67,9 @@ func (m *protocolModel) post(ctx *gin.Context, endpoint string, payload any, res
 		return fmt.Errorf("model HTTP response is empty")
 	}
 	defer result.Body.Close()
+	status = result.StatusCode
 	if result.StatusCode < 200 || result.StatusCode >= 300 {
-		return fmt.Errorf("model HTTP status %d", result.StatusCode)
+		return gatewayStatusError(result.StatusCode, result.Body)
 	}
 	raw, err := io.ReadAll(io.LimitReader(result.Body, maxModelResponseBytes+1))
 	if err != nil {
@@ -73,6 +82,36 @@ func (m *protocolModel) post(ctx *gin.Context, endpoint string, payload any, res
 		return fmt.Errorf("invalid model JSON response")
 	}
 	return nil
+}
+
+// Map common gateway errors to fixed diagnostics. Provider messages may contain
+// credentials or parts of the prompt and must never appear in a Run or its Trace.
+func gatewayStatusError(status int, body io.Reader) error {
+	problem := fmt.Errorf("model HTTP status %d", status)
+	if status != http.StatusBadRequest && status != http.StatusNotFound {
+		return problem
+	}
+	raw, err := io.ReadAll(io.LimitReader(body, 8192))
+	if err != nil {
+		return problem
+	}
+	detail := strings.ToLower(string(raw))
+	for _, category := range []struct {
+		hint    string
+		markers []string
+	}{
+		{"网关未提供或未授权此模型，请核对模型名及该 Key 可用的模型", []string{"model_not_found", "unknown model", "invalid model", "unsupported model", "model not found", "no available channel", "model does not exist", "not allowed to use", "model is not supported", "模型不存在", "无可用渠道", "不支持的模型", "不是可用模型", "无权访问该模型"}},
+		{"网关拒绝思考参数，请核对模型思考设置", []string{"thinking", "reasoning_effort"}},
+		{"网关拒绝工具定义或调用参数，请核对模型的工具调用能力", []string{"tool_choice", "function.parameters", "function calling", "tools["}},
+		{"模型上下文超过限制，请缩短输入", []string{"context_length_exceeded", "maximum context length"}},
+	} {
+		for _, marker := range category.markers {
+			if strings.Contains(detail, marker) {
+				return fmt.Errorf("%w：%s", problem, category.hint)
+			}
+		}
+	}
+	return problem
 }
 
 func modelEndpoint(baseURL, protocol string) string {

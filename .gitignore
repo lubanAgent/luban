@@ -15,3 +15,8 @@ conf/*.local.*
 *.db
 *.sqlite
 *.sqlite3
+
+luban-admin.token
+luban-model.masterkey
+/conf/workspaces/
+.luban-key-*

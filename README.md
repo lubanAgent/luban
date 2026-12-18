@@ -4,6 +4,12 @@
 
 主 module `github.com/lubanAgent/luban` 只依赖标准库和公开开源包。
 
+## Web 工作台和源码扩展
+
+按[工作台启动与二次开发指南](docs/public-platform.md)准备 MySQL 和本地配置，运行 `go run . platform migrate`，再运行 `go run . platform`。可在工作台管理 Agent 修订、Skill、工具、模型和运行记录，回看 Trace。
+
+手写 Tool 和函数的示例在 [agents/summary](agents/summary)，实现清单在 [agents/workbench.go](agents/workbench.go)。[四个可选 Hook](internal/app/options.go) 分别替换日志、COS、大模型 HTTP 客户端和 GORM 句柄。
+
 ## 三步运行第一个 Agent
 
 1. 配置公开模型网关。`conf/luban.yaml` 只保存环境变量引用，不提交真实 Key：

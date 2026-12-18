@@ -2,7 +2,6 @@ package tracegorm
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,14 +14,12 @@ import (
 
 	"github.com/gin-gonic/gin"
 	luban "github.com/lubanAgent/luban/sdk"
+	"github.com/lubanAgent/luban/sdk/internal/tracefixture"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 	"gorm.io/gorm/schema"
 )
-
-//go:embed testdata/schema.sqlite.sql
-var sqliteSchema string
 
 func testDB(t *testing.T, create bool) *gorm.DB {
 	t.Helper()
@@ -41,7 +38,7 @@ func testDB(t *testing.T, create bool) *gorm.DB {
 	sqlDB.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = sqlDB.Close() })
 	if create {
-		if err := db.Exec(sqliteSchema).Error; err != nil {
+		if err := db.Exec(tracefixture.SQLiteSchema()).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -202,7 +199,7 @@ func TestNewChecksWithoutCreatingOrClosingDatabase(t *testing.T) {
 	if err := db.Raw(`SELECT COUNT(*) FROM sqlite_master WHERE type='table'`).Scan(&count).Error; err != nil || count != 0 {
 		t.Fatalf("constructor mutated DB: count=%d err=%v", count, err)
 	}
-	if err := db.Exec(sqliteSchema).Error; err != nil {
+	if err := db.Exec(tracefixture.SQLiteSchema()).Error; err != nil {
 		t.Fatal(err)
 	}
 	if _, err := New(nil, db, Options{Service: "test"}); err == nil {

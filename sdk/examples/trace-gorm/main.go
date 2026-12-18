@@ -15,6 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	luban "github.com/lubanAgent/luban/sdk"
+	"github.com/lubanAgent/luban/sdk/internal/tracefixture"
 	"github.com/lubanAgent/luban/sdk/tracegorm"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -60,13 +61,7 @@ func run() error {
 	sqlDB.SetMaxOpenConns(1)
 	defer sqlDB.Close()
 	// Only this offline example creates its disposable schema explicitly.
-	// Production uses sql/trace/001_create_tables.mysql.sql via the host's
-	// database change process; tracegorm.New never creates schema.
-	schema, err := os.ReadFile("sdk/tracegorm/testdata/schema.sqlite.sql")
-	if err != nil {
-		return fmt.Errorf("run this example from the Luban repository root: %w", err)
-	}
-	if err := db.Exec(string(schema)).Error; err != nil {
+	if err := db.Exec(tracefixture.SQLiteSchema()).Error; err != nil {
 		return err
 	}
 	writer, err := tracegorm.New(context.Background(), db, tracegorm.Options{

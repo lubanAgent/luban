@@ -84,11 +84,11 @@ func privateColumnNames(table string) []string {
 }
 
 func TestProductionDDLMatchesRowsAndAllSpanShards(t *testing.T) {
-	sqlBytes, err := os.ReadFile("../../sql/trace/001_create_tables.mysql.sql")
+	sqlBytes, err := os.ReadFile("../../sql/init.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
-	sql := string(sqlBytes)
+	_, sql, _ := strings.Cut(string(sqlBytes), "-- Trace")
 	if got := strings.Count(sql, "CREATE TABLE "); got != 21 {
 		t.Fatalf("expected 21 DDL tables, got %d", got)
 	}
@@ -100,7 +100,7 @@ func TestProductionDDLMatchesRowsAndAllSpanShards(t *testing.T) {
 	}
 	var firstShard string
 	for _, table := range tables {
-		start := strings.Index(sql, "CREATE TABLE "+table+" (")
+		start := strings.Index(sql, "CREATE TABLE IF NOT EXISTS "+table+" (")
 		if start < 0 {
 			t.Fatalf("missing DDL %s", table)
 		}

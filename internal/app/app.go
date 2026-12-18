@@ -18,8 +18,7 @@ import (
 	"github.com/lubanAgent/luban/internal/app/mysql"
 	"github.com/lubanAgent/luban/internal/app/web"
 	"github.com/lubanAgent/luban/internal/logging"
-	migration "github.com/lubanAgent/luban/sql/hosted"
-	trace "github.com/lubanAgent/luban/sql/trace"
+	schema "github.com/lubanAgent/luban/sql"
 )
 
 type App struct {
@@ -62,11 +61,8 @@ func (a *App) Migrate() error {
 			return errors.New("invalid initial model name")
 		}
 	}
-	if err := migration.Migrate(db, a.cfg.Models...); err != nil {
-		return fmt.Errorf("management schema: %w", err)
-	}
-	if err := trace.Install(db); err != nil {
-		return fmt.Errorf("trace schema: %w", err)
+	if err := schema.Migrate(db, a.cfg.Models...); err != nil {
+		return fmt.Errorf("platform schema: %w", err)
 	}
 	if err := mysql.Bootstrap(db, a.path("luban-admin.token"), os.Getenv("LUBAN_BOOTSTRAP_TOKEN")); err != nil {
 		return err
@@ -89,10 +85,9 @@ func (a *App) open(ctx context.Context) (*web.Platform, func(), error) {
 		return nil, nil, err
 	}
 	closeAll := func() { releaseDB(); releaseFiles() }
-	var version int
-	if err := db.WithContext(ctx).Raw("SELECT MAX(version_no) FROM tblLubanSchemaMigration").Scan(&version).Error; err != nil || version != 15 || !trace.Ready(db.WithContext(ctx)) {
+	if err := schema.Ready(db.WithContext(ctx)); err != nil {
 		closeAll()
-		return nil, nil, errors.New("platform schema missing or incompatible; check platform migrate")
+		return nil, nil, fmt.Errorf("platform schema missing or incompatible; check platform migrate: %w", err)
 	}
 	p := &web.Platform{DB: db, Objects: objects, ModelHTTP: a.opts.model, WorkspaceRoot: a.cfg.Workspace,
 		ModelKeyPath: a.path("luban-model.masterkey"), ModelMasterKey: a.masterKey,

@@ -1,4 +1,4 @@
-package hosted
+package schema
 
 import (
 	"fmt"
@@ -6,19 +6,6 @@ import (
 
 	"gorm.io/gorm"
 )
-
-func upgradeToolConnectionRef(conn *gorm.DB) error {
-	var nullable int
-	if err := conn.Raw(`SELECT COUNT(*) FROM information_schema.COLUMNS
-WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tblLubanTool'
-  AND COLUMN_NAME = 'connection_ref' AND IS_NULLABLE = 'YES'`).Scan(&nullable).Error; err != nil || nullable == 0 {
-		return err
-	}
-	if err := conn.Exec("UPDATE tblLubanTool SET connection_ref = '', updated_at = updated_at WHERE connection_ref IS NULL").Error; err != nil {
-		return err
-	}
-	return conn.Exec("ALTER TABLE tblLubanTool MODIFY connection_ref VARCHAR(128) NOT NULL DEFAULT '' COMMENT '部署侧的连接别名，空字符串表示未指定'").Error
-}
 
 // upgradeReviewedSchema can resume after a MySQL DDL auto-commit.
 func upgradeReviewedSchema(conn *gorm.DB) error {
@@ -30,7 +17,7 @@ func upgradeReviewedSchema(conn *gorm.DB) error {
 		"ALTER TABLE tblLubanAgent MODIFY trial_revision_id BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '执行阶段供同事试用的 Agent 修订 ID，0 表示未选择'",
 		"ALTER TABLE tblLubanAgentRevision MODIFY description TEXT NULL DEFAULT NULL COMMENT '用途及使用说明', MODIFY input_schema JSON NULL DEFAULT NULL COMMENT '输入参数的 JSON Schema', MODIFY agent_config JSON NULL DEFAULT NULL COMMENT '本版 Agent 配置，包括提示词和可选模型别名'",
 		"ALTER TABLE tblLubanSkillRevision MODIFY description TEXT NULL DEFAULT NULL COMMENT '用途及使用说明', MODIFY instructions MEDIUMTEXT NULL DEFAULT NULL COMMENT '该修订保存的完整规则正文'",
-		"ALTER TABLE tblLubanTool MODIFY description TEXT NULL DEFAULT NULL COMMENT '用途及使用说明', MODIFY input_schema JSON NULL DEFAULT NULL COMMENT '输入参数的 JSON Schema', MODIFY output_schema JSON NULL DEFAULT NULL COMMENT '输出结果的 JSON Schema'",
+		"ALTER TABLE tblLubanTool MODIFY description TEXT NULL DEFAULT NULL COMMENT '用途及使用说明', MODIFY input_schema JSON NULL DEFAULT NULL COMMENT '输入参数的 JSON Schema'",
 	} {
 		if err := conn.Exec(statement).Error; err != nil {
 			return err
@@ -62,7 +49,7 @@ WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND INDEX_NAME = ?`,
 
 var managementTables = []string{
 	"tblLubanAgent", "tblLubanAgentRevision", "tblLubanSkill", "tblLubanSkillRevision", "tblLubanTool",
-	"tblLubanSkillFile", "tblLubanAgentRevisionSkill", "tblLubanAgentRevisionTool", "tblLubanGrant",
+	"tblLubanSkillFile", "tblLubanAgentRevisionSkill", "tblLubanAgentRevisionTool",
 }
 
 func removeManagementForeignKeys(conn *gorm.DB) error {
@@ -154,5 +141,4 @@ var reviewedIndexes = []struct{ table, old, name string }{
 	{"tblLubanTool", "owner_id", "idx_tool_owner_updated"},
 	{"tblLubanAgentRevisionSkill", "skill_revision_id", "idx_agent_revision_skill_revision"},
 	{"tblLubanAgentRevisionTool", "tool_id", "idx_agent_revision_tool"},
-	{"tblLubanGrant", "resource_type", "idx_grant_resource_action"},
 }

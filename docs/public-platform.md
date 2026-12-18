@@ -15,7 +15,9 @@ go build -trimpath -o luban .
 ```
 
 - 可以用 `LUBAN_CONFIG` 指向其他 YAML。默认读取 `conf/platform.local.yaml`。配置中的相对路径从配置文件所在目录解析。`mysql.password_env` 填环境变量名，也可以改用 `password_file`。避免在命令行传入密码。
-- `platform migrate` 安装管理表和 Trace 表，初始化管理员及内置工具。可重复执行。首次安装会在配置目录生成 `luban-admin.token`，也可提前通过 `LUBAN_BOOTSTRAP_TOKEN` 提供至少 32 个字符的随机凭据。已有管理员时重新迁移不会重置凭据。
+- `platform migrate` 内嵌并执行 [sql/init.sql](../sql/init.sql)，新库共创建 38 张表，包含 17 张平台表、1 张 Trace Run 表和 20 张 Trace Span 分表。命令会初始化管理员及内置工具。可重复执行。首次安装会在配置目录生成 `luban-admin.token`，也可提前通过 `LUBAN_BOOTSTRAP_TOKEN` 提供至少 32 个字符的随机凭据。已有管理员时重新迁移不会重置凭据。
+- 需要单独审批建表时，可在空库中先执行 `mysql --default-character-set=utf8mb4 -u "$DB_USER" -p "$DB_NAME" < sql/init.sql`，之后仍需运行 `./luban platform migrate` 写入版本记录、初始模型、管理员和内置工具。
+- 旧库升级前停止写入并备份，直接运行 `./luban platform migrate`。初始化 SQL 只建缺少的表，不会更新已有表结构。升级会保留既有迁移记录，遇到未知版本、校验失败或未处理的旧凭据时会中止。
 - 默认在 [本地工作台](http://127.0.0.1:8080/) 输入成员凭据登录。当前标签页使用 sessionStorage，退出时清除。API 使用 `Authorization: Bearer <成员凭据>`。仅限本机调试时可在回环地址显式开启 `local_workbench`，该模式下同机浏览器可使用管理员身份。部署到网络时请保持关闭，使用 TLS 和受控访问入口。
 - `address` 是 Web 监听地址。`base_path` 是页面和 API 的共同前缀。设为 `/lab` 时访问 `/lab/`，探活为 `/lab/ready`，API 从 `/lab/api/hosted/v1` 开始。`shutdown_timeout` 控制收到退出信号后等待 HTTP 请求的时间。
 - 运行账户需要独占可写的 `workspace_root`，目录权限为 0700。模型、MCP 和任务密文需要稳定的主密钥。默认首次使用时在配置目录生成 `luban-model.masterkey`。在只读配置环境提前挂载 `model_master_key_file`，内容为 32 字节随机密钥的 Base64 编码。备份密钥并限制读取权限，丢失密钥将导致历史密文无法解密。

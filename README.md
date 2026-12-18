@@ -38,7 +38,7 @@ CLI 的机器可读结果写 stdout；普通日志和 Trace 写 stderr。HTTP �
 - `models/`、`router/`：业务数据库与通用路由；核心 SDK 不依赖这些包。
 - `sdk/tracegorm/`：可选 Gorm Trace writer、Run 表与 20 张 Span 分表。
 
-Trace 表采用 `tblLubanTraceRun` 和 `tblLubanTraceSpan0`～`tblLubanTraceSpan19`。Span 按完整 runId 的 CRC32 IEEE 值取模 20，编号从 0 开始且不补零；建表 SQL 见 [sql/trace/001_create_tables.mysql.sql](sql/trace/001_create_tables.mysql.sql)。
+Trace 表采用 `tblLubanTraceRun` 和 `tblLubanTraceSpan0`～`tblLubanTraceSpan19`。Span 按完整 runId 的 CRC32 IEEE 值取模 20，编号从 0 开始且不补零。建表 SQL 见 [sql/init.sql](sql/init.sql) 的 `-- Trace` 部分。
 
 模型节点的输入为空且声明了有效的 `Output[T]()` 时，SDK 会跳过模型请求，将零值传给下一节点，并在 Trace 中标记 `skipped`。只有 `__runtime_output` 工具可用时，SDK 要求模型通过它提交结构化结果。详见[执行测试](sdk/empty_input_test.go)和 [Trace 存储指南](sdk/tracegorm/README.md)。
 

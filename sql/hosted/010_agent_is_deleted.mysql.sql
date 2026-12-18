@@ -1,2 +1,0 @@
-ALTER TABLE tblLubanAgent
-  ADD COLUMN is_deleted TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '智能体删除标记：0未删除，1已删除';

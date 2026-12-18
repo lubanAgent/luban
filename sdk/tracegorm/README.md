@@ -6,7 +6,7 @@
 
 ## 接入
 
-1. 通过数据库变更流程执行 [MySQL 建表 SQL](../../sql/trace/001_create_tables.mysql.sql)，创建 `tblLubanTraceRun` 和 `tblLubanTraceSpan0`～`tblLubanTraceSpan19`，共 21 张表。
+1. 通过数据库变更流程执行 [sql/init.sql](../../sql/init.sql) 中从 `-- Trace` 到文件末尾的建表语句，创建 `tblLubanTraceRun` 和 `tblLubanTraceSpan0`～`tblLubanTraceSpan19`，共 21 张表。
 2. 启动时创建 writer，并注入 Runtime：
 
 ```go

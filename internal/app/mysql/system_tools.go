@@ -1,14 +1,11 @@
 package mysql
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-
-	"unicode/utf8"
 
 	"github.com/eino-contrib/jsonschema"
 	"github.com/lubanAgent/luban/internal/app/skill"
@@ -67,7 +64,7 @@ func ReadReferenceText(ctx context.Context, objects skill.Objects, f File) (stri
 	if len(data) != f.SizeBytes || hex.EncodeToString(sum[:]) != f.SHA256 {
 		return "", Problem{502, "文档与该修订的校验值不符"}
 	}
-	if !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
+	if !skillfile.ValidText(data) {
 		return "", Invalid("该文档不支持文本读取")
 	}
 	return string(data), nil

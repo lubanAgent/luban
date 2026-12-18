@@ -76,12 +76,8 @@ func (rt *Runtime) validateAndSnapshot(appKey string, agent AgentConfig) (agentS
 		config: fromInternalAgentConfig(validated.Config),
 		skills: make(map[string]Skill, len(validated.Skills)),
 	}
-	for name, skill := range validated.Skills {
-		snapshot.skills[name] = Skill{
-			Name:        skill.Name,
-			Description: skill.Description,
-			Content:     skill.Content,
-		}
+	for name := range validated.Skills {
+		snapshot.skills[name] = rt.skillsFor(appKey)[name]
 	}
 	return snapshot, nil
 }

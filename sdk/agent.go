@@ -11,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 	internaleino "github.com/lubanAgent/luban/sdk/internal/eino"
 	internaltrace "github.com/lubanAgent/luban/sdk/internal/trace"
+	"github.com/lubanAgent/luban/tools/skillfile"
 )
 
 const runtimeOutputToolName = internaleino.RuntimeOutputToolName
@@ -251,10 +252,17 @@ func (rt *Runtime) makeEinoAgentConfig(
 		})
 	}
 
+	var attachments map[string]*skillfile.Local
 	agentSkills := make([]internaleino.Skill, 0, len(skillNames))
 	agentSkillBackends := make([]internaleino.SkillBackendSource, 0, len(skillNames))
 	for _, skillName := range skillNames {
 		if skill, exists := rt.skillsFor(scope.AppKey)[skillName]; exists {
+			if skill.Files != nil {
+				if attachments == nil {
+					attachments = make(map[string]*skillfile.Local)
+				}
+				attachments[skillName] = skill.Files
+			}
 			agentSkills = append(agentSkills, internaleino.Skill{
 				Name:        skill.Name,
 				Description: skill.Description,
@@ -270,6 +278,17 @@ func (rt *Runtime) makeEinoAgentConfig(
 			continue
 		}
 		return internaleino.AgentConfig{}, nil, fmt.Errorf("Skill or SkillBackend %q was not registered", skillName)
+	}
+
+	// Each model node and SubAgent receives a separate, closed set of Skill roots.
+	if len(attachments) > 0 {
+		for _, t := range agentTools {
+			if t.Name == skillfile.Name {
+				return internaleino.AgentConfig{}, nil, fmt.Errorf("Tool %q conflicts with the local Skill reader", t.Name)
+			}
+		}
+		reader := skillfile.LocalTool(attachments)
+		agentTools = append(agentTools, internaleino.Tool{Name: reader.Name(), Description: reader.Description(), Input: reader.Input(), Invoke: reader.Invoke})
 	}
 
 	var outputType reflect.Type

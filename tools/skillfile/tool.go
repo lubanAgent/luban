@@ -1,16 +1,33 @@
-// Package skillfile exposes immutable reference documents from bound Skills.
+// Package skillfile exposes text attachments from bound Skills.
 package skillfile
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io/fs"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
-	sdk "github.com/lubanAgent/luban/sdk"
+	"github.com/lubanAgent/luban/internal/runcontext"
 )
 
 const Name = "read_skill_file"
-const Description = "读取本次 Run 已绑定 Skill 修订中的文本附件。skill_key 使用 Skill 标识，path 使用 SKILL.md 引用的相对路径。"
+const Description = "读取当前节点已绑定 Skill 的文本附件。skill_key 使用 Skill 标识，path 使用 SKILL.md 引用的相对路径。"
+
+const MaxBytes = 1 << 20
+
+// ValidPath describes an attachment relative to its Skill, in either store.
+func ValidPath(name string) bool {
+	return fs.ValidPath(name) && name != "." && name != "SKILL.md" && len(name) <= 255 &&
+		!strings.ContainsAny(name, "\\:") && strings.IndexFunc(name, unicode.IsControl) < 0
+}
+
+func ValidText(data []byte) bool {
+	return len(data) <= MaxBytes && utf8.Valid(data) && bytes.IndexByte(data, 0) < 0
+}
 
 type Request struct {
 	Skill string `json:"skill_key"`
@@ -23,7 +40,7 @@ type MissingPath struct {
 }
 
 func (*MissingPath) Error() string {
-	return "该路径不在绑定修订的附件清单中，请从 paths 选择"
+	return "该路径不在已绑定 Skill 的附件清单中，请从 paths 选择"
 }
 
 type Tool struct {
@@ -34,7 +51,11 @@ func (Tool) Name() string        { return Name }
 func (Tool) Description() string { return Description }
 func (Tool) Input() any          { return Request{} }
 func (t Tool) Invoke(c *gin.Context, input any) (any, error) {
-	content, err := t.Read(sdk.Context(c), input.(Request))
+	req, ok := input.(Request)
+	if !ok || req.Skill == "" || !ValidPath(req.Path) {
+		return nil, errors.New("无效的 Skill 或附件相对路径")
+	}
+	content, err := t.Read(runcontext.Context(c), req)
 	var missing *MissingPath
 	if errors.As(err, &missing) {
 		return map[string]any{"status": "invalid_path", "message": missing.Error(), "paths": missing.Paths}, nil

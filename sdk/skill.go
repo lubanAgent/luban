@@ -2,8 +2,10 @@ package luban
 
 import (
 	"fmt"
+
 	"github.com/gin-gonic/gin"
 	internaleino "github.com/lubanAgent/luban/sdk/internal/eino"
+	"github.com/lubanAgent/luban/tools/skillfile"
 )
 
 // LookupSkill reads a static Skill from this Run's startup snapshot. A business
@@ -31,6 +33,8 @@ type Skill struct {
 	Name        string
 	Description string
 	Content     string
+	// Files optionally exposes local text attachments to nodes binding this static Skill.
+	Files *skillfile.Local
 }
 
 // SkillInfo describes a Skill that an Agent may load.

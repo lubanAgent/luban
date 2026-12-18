@@ -45,7 +45,7 @@ Trace 表采用 `tblLubanTraceRun` 和 `tblLubanTraceSpan0`～`tblLubanTraceSpan
 ## 通用示例
 
 - [对话](agents/chat/agent.json)展示只靠配置运行的 Agent。
-- [摘要](agents/summary/agent.json)按需加载[会议纪要 Skill](agents/summary/skills/meeting_notes/SKILL.md)。同一业务包还提供工作台可用的文本整理函数和字数统计工具。
+- [摘要](agents/summary/agent.json)按需加载[会议纪要 Skill](agents/summary/skills/meeting_notes/SKILL.md)，并通过 [read_skill_file](docs/public-platform.md#skill-附件) 读取待办格式。该业务包还提供工作台可用的文本整理函数和字数统计工具。
 - [客服通话摘要](agents/callsummary/functions.go)演示如何在模型调用前准备请求，在调用后把结果与原始通话 ID 组合起来。
 
 ## 目录与边界

@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	schema "github.com/santhosh-tekuri/jsonschema/v6"
 	"io/fs"
 	"path"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/lubanAgent/luban/tools/skillfile"
+	schema "github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 type localSchemas struct{}
@@ -79,13 +81,13 @@ func (d *Definition) validate(kind string) error {
 			return Invalid("每版最多 64 份附件")
 		}
 		for _, f := range d.Files {
-			if !fs.ValidPath(f.Path) || f.Path == "." || strings.ContainsAny(f.Path, "\\:") || strings.IndexFunc(f.Path, unicode.IsControl) >= 0 || len(f.Path) > 255 || seen[f.Path] {
+			if !skillfile.ValidPath(f.Path) || seen[f.Path] {
 				return Invalid("文件路径无效、重复或与入口 SKILL.md 冲突")
 			}
 			if f.SourcePath != "" && f.Content != nil {
 				return Invalid("复用旧文件和写入新内容只能选择一种")
 			}
-			if f.Content != nil && len(*f.Content) > 1024*1024 {
+			if f.Content != nil && len(*f.Content) > skillfile.MaxBytes {
 				return Invalid("附件大小超过 1 MiB")
 			}
 			seen[f.Path] = true

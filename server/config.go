@@ -15,6 +15,7 @@ import (
 
 	"github.com/lubanAgent/luban/models"
 	luban "github.com/lubanAgent/luban/sdk"
+	"github.com/lubanAgent/luban/tools/skillfile"
 	"gopkg.in/yaml.v2"
 )
 
@@ -215,7 +216,16 @@ func loadSkills(assets fs.FS, directory string) (map[string]luban.Skill, error) 
 		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}
-		file := path.Join(directory, entry.Name(), "SKILL.md")
+		root := path.Join(directory, entry.Name())
+		files, err := skillfile.NewLocal(assets, root)
+		if err != nil {
+			return nil, fmt.Errorf("index %s: %w", root, err)
+		}
+		file := path.Join(root, "SKILL.md")
+		info, err := fs.Lstat(assets, file)
+		if err != nil || !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("expected regular file %s", file)
+		}
 		raw, err := fs.ReadFile(assets, file)
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", file, err)
@@ -231,7 +241,7 @@ func loadSkills(assets fs.FS, directory string) (map[string]luban.Skill, error) 
 		if !ok || yaml.Unmarshal([]byte(front), &meta) != nil || strings.TrimSpace(meta.Description) == "" || strings.TrimSpace(body) == "" {
 			return nil, fmt.Errorf("%s requires description and nonempty content", file)
 		}
-		result[entry.Name()] = luban.Skill{Name: entry.Name(), Description: meta.Description, Content: body}
+		result[entry.Name()] = luban.Skill{Name: entry.Name(), Description: meta.Description, Content: body, Files: files}
 	}
 	return result, nil
 }

@@ -46,6 +46,20 @@ agents/
 
 **静态 Agent** 沿用 `agents/<业务名>/agent.json`、`skills/` 和 [agents/imports.go](../agents/imports.go) 的 SDK 注册流程。`go run .` 和原有 CLI 仍读取 `conf/luban.yaml`。例如 [会议纪要 Skill](../agents/summary/skills/meeting_notes/SKILL.md) 在 [摘要 Agent](../agents/summary/agent.json) 中按目录名绑定。静态配置与工作台数据独立管理，不会自动相互导入。
 
+## Skill 附件
+
+两种来源都使用 `skill` 加载正文，用 `read_skill_file` 按需读取文本附件。模型传入 Skill 标识和相对于该 Skill 根目录的文件路径，例如下面的请求。
+
+```json
+{"skill_key":"meeting_notes","path":"references/format.md"}
+```
+
+- 本地 Agent 在 `agent.json` 的模型节点或子 Agent 上绑定 `"skills": ["meeting_notes"]`，把[附件](../agents/summary/skills/meeting_notes/references/format.md)放在与 `SKILL.md` 同级的 `references/` 下。启动时索引附件路径，发现附件后自动提供工具，无需在 `tools` 中重复声明。新增或重命名文件后重启进程。只在 Skill 目录中放允许模型读取的文件，本地忽略隐藏文件、隐藏目录和符号链接。
+- 直接用 Go SDK 注册静态 Skill 时，可用 `files, err := skillfile.NewLocal(os.DirFS(skillDir), ".")` 创建索引，检查错误后赋给 `sdk.Skill.Files`。`skillfile` 的导入路径是 `github.com/lubanAgent/luban/tools/skillfile`。只提供正文的 Skill 不会增加工具。
+- 工作台使用已配置的对象存储。把附件上传到对应 Skill 修订，在模型节点绑定该修订并启用 `read_skill_file`。执行时校验权限、版本、大小和摘要，直接读取对象内容，不在项目里生成 Skill 目录。
+
+每次只允许读取当前节点绑定的 Skill。附件须为不超过 1 MiB 的 UTF-8 文本，路径使用正斜杠，不能使用绝对路径、`..` 或入口文件 `SKILL.md`。路径不存在时，工具会返回该 Skill 可选的附件路径。
+
 ## 四项可选 Hook
 
 在 [main.go](../main.go) 的 `platform` 分支修改 `luban.New()`。`luban` 是本仓库 `internal/app` 的导入别名。只换日志时，增加 `log/slog` 导入并修改一处构造调用即可。

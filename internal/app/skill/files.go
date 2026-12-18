@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	sdk "github.com/lubanAgent/luban/sdk"
+	"github.com/lubanAgent/luban/tools/skillfile"
 )
 
 // Store binds to one private bucket. Implementations must bound reads and be
@@ -25,7 +26,7 @@ type Store interface {
 	Delete(context.Context, string) error
 }
 
-const MaxBytes = 1 << 20
+const MaxBytes = skillfile.MaxBytes
 
 type Objects interface {
 	Put(context.Context, []byte) (bucket, key, mediaType string, digest []byte, err error)

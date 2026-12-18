@@ -71,14 +71,32 @@ func TestRootBinaryRunsAllAgentsAndNewJSONAgentWithoutBusinessDB(t *testing.T) {
 			if message.Role != "user" || !strings.Contains(string(message.Content), "会议记录示例") {
 				continue
 			}
-			for _, reply := range body.Messages {
-				if reply.Role == "tool" {
-					if !strings.Contains(string(reply.Content), "整理会议纪要") {
-						t.Error("expected the registered meeting notes Skill")
-					}
-					_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"meeting notes loaded"},"finish_reason":"stop"}]}`))
-					return
+			var instructions, attachment, reader bool
+			for _, tool := range body.Tools {
+				if tool.Function.Name == "read_skill_file" {
+					reader = true
 				}
+			}
+			for _, reply := range body.Messages {
+				if reply.Role != "tool" {
+					if strings.Contains(string(reply.Content), "整理评审反馈") {
+						t.Error("attachment was injected before a tool call")
+					}
+					continue
+				}
+				instructions = instructions || strings.Contains(string(reply.Content), "整理会议纪要")
+				attachment = attachment || strings.Contains(string(reply.Content), "整理评审反馈")
+			}
+			if !reader {
+				t.Error("missing read_skill_file")
+			}
+			if attachment && instructions {
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"meeting notes loaded"},"finish_reason":"stop"}]}`))
+				return
+			}
+			if instructions {
+				_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"format","type":"function","function":{"name":"read_skill_file","arguments":"{\"skill_key\":\"meeting_notes\",\"path\":\"references/format.md\"}"}}]},"finish_reason":"tool_calls"}]}`))
+				return
 			}
 			for _, tool := range body.Tools {
 				if tool.Function.Name == "skill" && strings.Contains(tool.Function.Description, "meeting_notes") {
@@ -138,7 +156,7 @@ func runtimeAssets(t *testing.T, root string) {
 			if entry.IsDir() {
 				return nil
 			}
-			if !strings.HasSuffix(name, ".yaml") && !strings.HasSuffix(name, "/agent.json") && !strings.HasSuffix(name, "/SKILL.md") {
+			if !strings.HasSuffix(name, ".yaml") && !strings.HasSuffix(name, "/agent.json") && !strings.HasSuffix(name, "/SKILL.md") && name != "agents/summary/skills/meeting_notes/references/format.md" {
 				return nil
 			}
 			raw, err := os.ReadFile(name)

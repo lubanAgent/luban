@@ -73,9 +73,9 @@ export function capabilityListing(kind,items,admin,go,api) {
 
 export function functionFields(initial={},locked=false) {
   const key=text(initial.function_key,true),name=text(initial.name,true);
-  key.placeholder='例如：PrepareRun';
+  key.placeholder='例如：normalize_text';
   key.readOnly=locked;
-  name.placeholder='例如：准备输入';
+  name.placeholder='例如：整理输入文本';
   name.maxLength=160;
   key.maxLength=96;
   return {

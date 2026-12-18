@@ -78,7 +78,7 @@ func TestEinoModelAdapterMapsMessagesToolsAndTemperature(t *testing.T) {
 		schema.ToolMessage("previous result", "previous-call", schema.WithToolName("lookup")),
 	}
 	toolInfo := &schema.ToolInfo{
-		Name: "lookup", Desc: "Look up a record.",
+		Name: "lookup", Desc: "Look up an item.",
 		ParamsOneOf: schema.NewParamsOneOfByParams(map[string]*schema.ParameterInfo{
 			"id": {Type: schema.Integer, Required: true},
 		}),

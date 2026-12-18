@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/lubanAgent/luban/agents"
 	"github.com/lubanAgent/luban/server"
 )
 
@@ -28,10 +27,10 @@ func TestHelpAndInvalidCommandsDoNotInitializeResources(t *testing.T) {
 		code int
 	}{
 		{[]string{"--help"}, 0},
-		{[]string{"run", "admissions", "--help"}, 0},
+		{[]string{"run", "chat", "--help"}, 0},
 		{[]string{"unknown"}, 2},
 		{[]string{"run"}, 2},
-		{[]string{"run", "admissions", "--input", "{"}, 2},
+		{[]string{"run", "chat", "--input", "{"}, 2},
 	} {
 		if code := run(test.args); code != test.code {
 			t.Fatalf("command %v: exit=%d want=%d", test.args, code, test.code)
@@ -49,7 +48,17 @@ func TestRootBinaryRunsAllAgentsAndNewJSONAgentWithoutBusinessDB(t *testing.T) {
 			t.Error("configured model endpoint/key not used")
 		}
 		var body struct {
-			Model string `json:"model"`
+			Model    string `json:"model"`
+			Messages []struct {
+				Role    string
+				Content json.RawMessage
+			}
+			Tools []struct {
+				Function struct {
+					Name        string
+					Description string
+				}
+			}
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			t.Error(err)
@@ -58,6 +67,27 @@ func TestRootBinaryRunsAllAgentsAndNewJSONAgentWithoutBusinessDB(t *testing.T) {
 			t.Error("modelName from agent.json was not sent")
 		}
 		w.Header().Set("Content-Type", "application/json")
+		for _, message := range body.Messages {
+			if message.Role != "user" || !strings.Contains(string(message.Content), "会议记录示例") {
+				continue
+			}
+			for _, reply := range body.Messages {
+				if reply.Role == "tool" {
+					if !strings.Contains(string(reply.Content), "整理会议纪要") {
+						t.Error("expected the registered meeting notes Skill")
+					}
+					_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"meeting notes loaded"},"finish_reason":"stop"}]}`))
+					return
+				}
+			}
+			for _, tool := range body.Tools {
+				if tool.Function.Name == "skill" && strings.Contains(tool.Function.Description, "meeting_notes") {
+					_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","tool_calls":[{"id":"notes","type":"function","function":{"name":"skill","arguments":"{\"skill\":\"meeting_notes\"}"}}]},"finish_reason":"tool_calls"}]}`))
+					return
+				}
+			}
+			t.Error("meeting notes Skill was not advertised")
+		}
 		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"smoke reply"},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":3}}`))
 	}))
 	defer gateway.Close()
@@ -69,7 +99,8 @@ func TestRootBinaryRunsAllAgentsAndNewJSONAgentWithoutBusinessDB(t *testing.T) {
 		t.Fatalf("build root: %v %s", err, output)
 	}
 	for _, test := range []struct{ key, input, want string }{
-		{"summary", `{"userPrompt":"hello"}`, `"smoke reply"`},
+		{"chat", `{"userPrompt":"hello"}`, `"smoke reply"`},
+		{"summary", `{"userPrompt":"会议记录示例"}`, `"meeting notes loaded"`},
 		{"callsummary", `{"callId":9,"text":"hello"}`, `{"callId":9,"summary":"smoke reply"}`},
 		{"added", `{"userPrompt":"hello"}`, `"smoke reply"`},
 	} {
@@ -133,8 +164,7 @@ func runtimeAssets(t *testing.T, root string) {
 	for name, body := range map[string]string{
 		"conf/luban.yaml": `http:
   routePrefix: /luban/ai/agent
-  excludeAgents: [admissions]
-backgroundAgents: []
+  excludeAgents: [chat]
 llm:
   default:
     - baseUrl: ${LUBAN_LLM_BASE_URL}
@@ -201,8 +231,8 @@ func TestRootHTTPAssemblyLoadsAddedAgentAndUsesInjectedHostLifecycle(t *testing.
 				}
 			}
 			for _, route := range engine.Routes() {
-				if strings.Contains(route.Path, "admissions") {
-					t.Fatalf("disabled task business exposed: %s", route.Path)
+				if strings.Contains(route.Path, "chat") {
+					t.Fatalf("excluded Agent exposed: %s", route.Path)
 				}
 			}
 			return nil
@@ -218,9 +248,6 @@ func TestRootHTTPAssemblyLoadsAddedAgentAndUsesInjectedHostLifecycle(t *testing.
 		t.Fatal(err)
 	}
 	if err := app.RegisterHTTP(engine); err != nil {
-		t.Fatal(err)
-	}
-	if err := agents.Mount(context.Background(), engine, app); err != nil {
 		t.Fatal(err)
 	}
 	if err := app.Serve(engine); err != nil {

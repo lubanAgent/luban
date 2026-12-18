@@ -91,14 +91,6 @@ func New(options Options) (_ *App, err error) {
 		}
 		app.excludedHTTP[key] = true
 	}
-	seen := make(map[string]bool)
-	for _, key := range snapshot.service.BackgroundAgents {
-		if _, exists := snapshot.agents.Agents[key]; !exists || seen[key] {
-			return nil, fmt.Errorf("background Agent %q is missing or duplicated", key)
-		}
-		seen[key] = true
-		app.excludedHTTP[key] = true
-	}
 	if app.stdout == nil {
 		app.stdout = os.Stdout
 	}
@@ -183,12 +175,6 @@ func (app *App) Runtime() *luban.Runtime { return app.runtime }
 
 // Address returns the configured HTTP listener address (default :8080).
 func (app *App) Address() string { return app.config.HTTP.Address }
-
-// BackgroundAgents lists explicitly enabled domain workers. The hosting
-// business package supplies their implementation; Runtime does not schedule.
-func (app *App) BackgroundAgents() []string {
-	return append([]string(nil), app.config.BackgroundAgents...)
-}
 
 // Render lets a business submission route use the service's response protocol.
 func (app *App) Render(ctx *gin.Context, output any, err error) { app.render(ctx, output, err) }

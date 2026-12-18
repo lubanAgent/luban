@@ -5,9 +5,9 @@ export function skillEditor({item,path,section,storage,readText,renderMarkdown,i
   const d=item?.definition||{};
   const base=item?'skills/'+item.id:'skills';
   const name=text(d.name,true);
-  name.placeholder='例如：告警排查规范';
+  name.placeholder='例如：会议纪要整理';
   const description=area(d.description,3);
-  description.placeholder='例如：收到线上错误率告警时';
+  description.placeholder='例如：需要从会议记录中提取决定和待办时';
   const key=text(d.key||'skill-'+crypto.randomUUID().slice(0,8),true);
   key.readOnly=!!item;
   const heading=el('h1',{},item?.name||'新建 Skill');

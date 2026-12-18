@@ -42,7 +42,7 @@ agents/
 2. 工具调用。在能力管理登记 Tool，工具名填 `count_text`，添加字符串输入参数 `text`。在模型节点绑定工具，选择支持工具调用的模型并配置网关。要求模型用工具统计 `鲁班✨` 的 Unicode 码点数。若模型发起调用，在 Trace 中可核对参数和工具返回值 `3`。实现见 [count.go](../agents/summary/tools/count.go)。
 3. 修改 Go 代码需重新构建和发布。页面保存的是编排修订，历史修订不会冻结 Go 二进制。需要兼容旧行为时使用版本化的实现名，并保留旧实现。
 
-**静态 Agent** 沿用 `agents/<业务名>/agent.json`、`skills/` 和 [agents/imports.go](../agents/imports.go) 的 SDK 注册流程。`go run .` 和原有 CLI 仍读取 `conf/luban.yaml`。静态配置与工作台数据独立管理，不会自动相互导入。
+**静态 Agent** 沿用 `agents/<业务名>/agent.json`、`skills/` 和 [agents/imports.go](../agents/imports.go) 的 SDK 注册流程。`go run .` 和原有 CLI 仍读取 `conf/luban.yaml`。例如 [会议纪要 Skill](../agents/summary/skills/meeting_notes/SKILL.md) 在 [摘要 Agent](../agents/summary/agent.json) 中按目录名绑定。静态配置与工作台数据独立管理，不会自动相互导入。
 
 ## 四项可选 Hook
 

@@ -115,7 +115,7 @@ function agentEditor(item,skills,tools,models,functions,mcpConnections){
     link('‹ 返回',back),el('h1',{},item?'编辑 Agent':'新建 Agent'));
   const name=text(d.name,true),description=area(d.description,1);
   name.placeholder='例如：摘要生成';
-  description.placeholder='例如：给值班同事生成排查摘要';
+  description.placeholder='例如：整理会议结论和待办事项';
   const gateway=el('input',{type:'url',value:d.baseUrl||'',placeholder:'https://gateway.example.com/v1',autocomplete:'off'});
   const key=el('input',{type:'password',autocomplete:'new-password',placeholder:d.hasModelKey?'已配置，留空沿用':'填写后可试跑'});
   const withToolAvailability=items=>items.map(tool=>{

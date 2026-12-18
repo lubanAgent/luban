@@ -15,7 +15,7 @@ func (demoModel) Invoke(_ *gin.Context, _ luban.ModelRequest) (luban.ModelRespon
 	return luban.ModelResponse{
 		Content: []luban.ModelPart{{
 			Type: luban.PartText,
-			Text: "客户想了解周末课程，顾问将于明天下午发送课程安排并电话确认。",
+			Text: "客户询问订单送达时间，客服将于明天下午确认配送时间并电话回复。",
 		}},
 	}, nil
 }

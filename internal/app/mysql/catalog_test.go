@@ -51,7 +51,7 @@ func TestManagementRevisions(t *testing.T) {
 	other := newMember("member")
 	objects := &memoryObjects{}
 	payload := []byte("first")
-	rule := Definition{Key: uuid.NewString(), Name: "规范", Description: "排查规则", Instructions: "原版", Files: []FileInput{{Path: "guide.md", Content: &payload}}}
+	rule := Definition{Key: uuid.NewString(), Name: "规范", Description: "整理规则", Instructions: "原版", Files: []FileInput{{Path: "guide.md", Content: &payload}}}
 	save := func(kind string, m Member, id uint64, d Definition) uint64 {
 		t.Helper()
 		rid, err := Save(tx, objects, catalog[kind], m, id, d)
@@ -61,9 +61,9 @@ func TestManagementRevisions(t *testing.T) {
 		return rid
 	}
 	sid := save("skills", other, 0, rule)
-	tool := Definition{Key: uuid.NewString(), Name: "日志", Description: "查询服务日志", Kind: "go", ImplRef: "logs", AccessMode: "read", InputSchema: []byte("{}"), OutputSchema: []byte("{}")}
+	tool := Definition{Key: uuid.NewString(), Name: "文本计数", Description: "统计文本长度", Kind: "go", ImplRef: "count_text", AccessMode: "read", InputSchema: []byte("{}"), OutputSchema: []byte("{}")}
 	tid := save("tools", other, 0, tool)
-	agent := Definition{Key: uuid.NewString(), Name: "巡检", Model: "test-model", Prompt: "请核对", Skills: []SkillBinding{{sid, 1}}, Tools: []uint64{tid}}
+	agent := Definition{Key: uuid.NewString(), Name: "会议纪要", Model: "test-model", Prompt: "请核对", Skills: []SkillBinding{{sid, 1}}, Tools: []uint64{tid}}
 	aid := save("agents", other, 0, agent)
 	if _, err := GetExecutionAgent(tx, other, aid); err == nil {
 		t.Fatal("a new Agent must not implicitly use its latest revision")
@@ -77,7 +77,7 @@ func TestManagementRevisions(t *testing.T) {
 	payload2 := []byte("second")
 	rule.Base = 1
 	rule.Name = "新版规范"
-	rule.Description = "新版排查规则"
+	rule.Description = "新版整理规则"
 	rule.Instructions = "新版"
 	rule.Files[0].Content = &payload2
 	save("skills", owner, sid, rule)
@@ -104,7 +104,7 @@ func TestManagementRevisions(t *testing.T) {
 	pinned := get("agents", aid, 1)
 	bindings, err := ListAgentBindings(tx, other, pinned.Definition)
 	if err != nil || len(bindings.Skills) != 1 || bindings.Skills[0].Revision != 1 ||
-		bindings.Skills[0].Description != "排查规则" || len(bindings.Tools) != 1 || bindings.Tools[0].Description != "查询服务日志" {
+		bindings.Skills[0].Description != "整理规则" || len(bindings.Tools) != 1 || bindings.Tools[0].Description != "统计文本长度" {
 		t.Fatalf("binding summaries must show the pinned Skill and current Tool: %+v, %v", bindings, err)
 	}
 	hidden, err := ListAgentBindings(tx, newMember("member"), pinned.Definition)
@@ -136,7 +136,7 @@ func TestManagementRevisions(t *testing.T) {
 	agent.Base = 1
 	agent.Skills[0].Revision = 2
 	agent.ReasoningEffort = "off"
-	agent.Description = "按日志巡检"
+	agent.Description = "根据会议记录生成摘要"
 	save("agents", owner, aid, agent)
 	executing, err := GetExecutionAgent(tx, other, aid)
 	if err != nil || executing.Revision != 1 || executing.HeadNo != 2 {

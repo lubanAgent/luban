@@ -1,13 +1,12 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"log"
 	"os"
 
 	"github.com/gin-gonic/gin"
-	"github.com/lubanAgent/luban/agents"
+	_ "github.com/lubanAgent/luban/agents"
 	luban "github.com/lubanAgent/luban/internal/app"
 	"github.com/lubanAgent/luban/server"
 )
@@ -69,12 +68,6 @@ func run(args []string) int {
 	}
 	if err := app.RegisterHTTP(engine); err != nil {
 		log.Printf("register HTTP: %v", err)
-		return 1
-	}
-	stopping, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	if err := agents.Mount(stopping, engine, app); err != nil {
-		log.Printf("mount business: %v", err)
 		return 1
 	}
 	if err := app.Serve(engine); err != nil {

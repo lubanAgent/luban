@@ -13,7 +13,7 @@ import (
 
 func TestHandlerRunsRuntimeAndRendersResult(t *testing.T) {
 	rt, err := luban.New(luban.Options{Config: luban.Config{Agents: map[string]luban.AgentConfig{
-		"course": {Flow: []luban.NodeConfig{{Func: "Handle"}}},
+		"document": {Flow: []luban.NodeConfig{{Func: "Handle"}}},
 	}}})
 	if err != nil {
 		t.Fatal(err)
@@ -27,7 +27,7 @@ func TestHandlerRunsRuntimeAndRendersResult(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
 	rendered := false
-	engine.POST("/review", Handler(rt, "course", func(ctx *gin.Context, output any, err error) {
+	engine.POST("/review", Handler(rt, "document", func(ctx *gin.Context, output any, err error) {
 		rendered = true
 		if err != nil || output != "reviewed" {
 			t.Errorf("output=%#v err=%v", output, err)

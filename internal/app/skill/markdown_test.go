@@ -3,8 +3,8 @@ package skill
 import "testing"
 
 func TestParseMarkdown(t *testing.T) {
-	d, e := ParseMarkdown("\ufeff---\r\nname: 告警排查\r\ndescription: >\n  分析告警\n  并核实日志\nmetadata: {team: ops}\n---\n查阅 references/手册.md")
-	if e != nil || d.Name != "告警排查" || d.Description != "分析告警 并核实日志\n" || !d.ExtraMetadata || d.Instructions != "查阅 references/手册.md" {
+	d, e := ParseMarkdown("\ufeff---\r\nname: 会议纪要\r\ndescription: >\n  整理会议记录\n  并列出待办\nmetadata: {team: ops}\n---\n查阅 references/手册.md")
+	if e != nil || d.Name != "会议纪要" || d.Description != "整理会议记录 并列出待办\n" || !d.ExtraMetadata || d.Instructions != "查阅 references/手册.md" {
 		t.Fatalf("%+v %v", d, e)
 	}
 	plain, e := ParseMarkdown("# 标题\n规则")

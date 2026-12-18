@@ -12,14 +12,14 @@
 
 ## 三步运行第一个 Agent
 
-1. 配置公开模型网关。`conf/luban.yaml` 只保存环境变量引用，不提交真实 Key：
+1. 将示例地址替换为完整的 OpenAI 兼容聊天端点。`conf/luban.yaml` 只保存环境变量引用，不提交真实 Key：
 
    ```sh
-   export LUBAN_LLM_BASE_URL="https://your-gateway/v1"
+   export LUBAN_LLM_BASE_URL="https://gateway.example.com/v1/chat/completions"
    export LUBAN_LLM_API_KEY="your-key"
    ```
 
-2. 查看或修改 `agents/summary/agent.json`，将 `modelName` 填为网关真实支持的模型名。
+2. 在 `agents/summary/agent.json` 中填写支持工具调用的模型名。只想测试文本对话时可改用 `chat`。
 3. 在仓库根目录执行：
 
    ```sh
@@ -40,7 +40,13 @@ CLI 的机器可读结果写 stdout；普通日志和 Trace 写 stderr。HTTP �
 
 Trace 表采用 `tblLubanTraceRun` 和 `tblLubanTraceSpan0`～`tblLubanTraceSpan19`。Span 按完整 runId 的 CRC32 IEEE 值取模 20，编号从 0 开始且不补零；建表 SQL 见 [sql/trace/001_create_tables.mysql.sql](sql/trace/001_create_tables.mysql.sql)。
 
-空模型输入会跳过当前模型节点并继续后续业务节点；只有 `__runtime_output` 时，SDK 要求模型必须通过 OutputTool 提交结构化结果。详细契约见 [Trace Spec](docs/specs/record-sdk-trace.md)、[空输入验证](docs/specs/empty-input-skip-validation.md) 和 [record SDK 接入指南](docs/integration/record-sdk.md)。
+模型节点的输入为空且声明了有效的 `Output[T]()` 时，SDK 会跳过模型请求，将零值传给下一节点，并在 Trace 中标记 `skipped`。只有 `__runtime_output` 工具可用时，SDK 要求模型通过它提交结构化结果。详见[执行测试](sdk/empty_input_test.go)和 [Trace 存储指南](sdk/tracegorm/README.md)。
+
+## 通用示例
+
+- [对话](agents/chat/agent.json)展示只靠配置运行的 Agent。
+- [摘要](agents/summary/agent.json)按需加载[会议纪要 Skill](agents/summary/skills/meeting_notes/SKILL.md)。同一业务包还提供工作台可用的文本整理函数和字数统计工具。
+- [客服通话摘要](agents/callsummary/functions.go)演示如何在模型调用前准备请求，在调用后把结果与原始通话 ID 组合起来。
 
 ## 目录与边界
 
@@ -49,16 +55,25 @@ main.go                 通用启动入口，仅使用公开依赖
 agents/<name>/          Agent 配置、函数、Tool、Skill
 sdk/                    Runtime 与 SDK
 server/                 通用服务和默认实现
-models/                 业务数据库模型
+models/                 可选的数据库连接管理
 router/                 通用业务路由
 conf/luban.yaml         公开服务、模型连接和服务配置
 ```
 
-根模块启动时不创建数据库、不建表、不 Ping 模型网关。数据库、模型 HTTP、日志、Renderer、TraceWriter 和服务监听都可以由宿主注入。
+静态 Agent 服务启动时不创建数据库、不建表、不 Ping 模型网关。数据库、模型 HTTP、日志、Renderer、TraceWriter 和服务监听都可以由宿主注入。
 
 模型连接和其他密钥必须通过部署环境注入。`conf/luban.yaml` 中只允许 `${ENV_NAME}` 引用，不允许提交字面凭据。
 
 `make check` 会扫描常见密钥字段。若不慎提交凭据，请立即按 [SECURITY.md](SECURITY.md) 轮换并处理历史记录。
+
+## 离线试跑
+
+在仓库根目录运行以下命令。两个示例都使用模拟模型处理订单配送咨询，无需模型密钥或数据库。第一个示例默认使用内置的 [Agent 配置](sdk/examples/call-summary/agent.json)，也可以用 `-config` 指定其他 JSON 文件。
+
+```sh
+go run ./sdk/examples/call-summary
+go run ./sdk/examples/eino-call-summary
+```
 
 ## 验证与部署
 

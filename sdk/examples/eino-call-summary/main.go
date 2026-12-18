@@ -16,7 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const sampleInput = `{"text":"客户：想了解周末的课程。顾问：明天下午发课程安排，再电话确认。"}`
+const sampleInput = `{"text":"客户：订单什么时候送达？客服：明天下午确认配送时间，再电话回复。"}`
 
 type CallSummary struct {
 	Summary string `json:"summary"`

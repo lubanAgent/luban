@@ -234,8 +234,7 @@
       } catch { /* Keep the original name. */ }
     }
     if (event.description) {
-      const title = event.description.split(/\r?\n/)[0]
-        .replace(/^subAgentId=\d+\s*[；;]\s*/, "").trim() || event.name;
+      const title = event.description.split(/\r?\n/)[0].trim() || event.name;
       if (event.type === "agent" && event.agentName === event.name) {
         if (/^luban_flow_\d+_sub_\d+$/.test(event.name)) return `子 Agent · ${title}`;
         if (/^luban_flow_\d+$/.test(event.name)) return `主 Agent · ${title}`;
@@ -324,18 +323,18 @@
       durationNs: durationMs * 1e6, status: "success", input, output, ...extra,
     });
     return [
-      event("s_1", "", "run", "trustee", 0, 890, { messageId: "demo-42" }, { result: "演示结束" }),
-      event("s_2", "s_1", "function", "prepareTrustee", 8, 76, { messageId: "demo-42" }, { messages: ["你好"] }, { flowIndex: 0 }),
-      event("s_3", "s_1", "agent", "precheck-model", 99, 138, { messages: ["你好"] }, { isStop: false }, { flowIndex: 1 }),
+      event("s_1", "", "run", "support", 0, 890, { messageId: "demo-42" }, { result: "演示结束" }),
+      event("s_2", "s_1", "function", "prepareSupport", 8, 76, { messageId: "demo-42" }, { messages: ["订单发货了吗？"] }, { flowIndex: 0 }),
+      event("s_3", "s_1", "agent", "precheck-model", 99, 138, { messages: ["订单发货了吗？"] }, { isStop: false }, { flowIndex: 1 }),
       event("s_4", "s_3", "agent", "luban_flow_1", 103, 127, { instruction: "示例前置检查" }, { isStop: false }, { agentName: "luban_flow_1" }),
       event("s_5", "s_4", "model", "precheck-model", 115, 94, { Messages: ["你好"] }, { ToolCalls: [{ Name: "__runtime_output" }], usage: { inputTokens: 54, outputTokens: 12 } }, { agentName: "luban_flow_1" }),
-      event("s_6", "s_1", "agent", "route-model", 251, 515, { messages: ["你好"] }, "子 Agent 完成", { flowIndex: 3 }),
+      event("s_6", "s_1", "agent", "route-model", 251, 515, { messages: ["订单发货了吗？"] }, "子 Agent 完成", { flowIndex: 3 }),
       event("s_7", "s_6", "agent", "luban_flow_3", 260, 132, { instruction: "选择子 Agent" }, { transferTo: "luban_flow_3_sub_0" }, { agentName: "luban_flow_3" }),
       event("s_8", "s_7", "model", "route-model", 270, 83, { Messages: ["你好"] }, { ToolCalls: [{ Name: "transfer_to_agent" }], usage: { inputTokens: 78, outputTokens: 8 } }, { agentName: "luban_flow_3" }),
       event("s_9", "s_6", "agent", "luban_flow_3_sub_0", 404, 350, { instruction: "处理咨询" }, "子 Agent 完成", { agentName: "luban_flow_3_sub_0", transferFromSpanId: "s_7" }),
       event("s_10", "s_9", "skill", "skill_demo", 437, 35, { arguments: '{"skill":"skill_demo"}' }, "仅供预览的 Skill 内容", { agentName: "luban_flow_3_sub_0" }),
-      event("s_11", "s_9", "tool", "send_wx_msg", 512, 28, { arguments: '{"messages":[]}' }, "候选已记录，未发送", { agentName: "luban_flow_3_sub_0" }),
-      event("s_12", "s_1", "function", "finalizeTrustee", 788, 76, { candidate: "演示内容" }, { saved: true }, { flowIndex: 6 }),
+      event("s_11", "s_9", "tool", "lookup_order", 512, 28, { arguments: '{"orderId":"demo-42"}' }, "订单已发货", { agentName: "luban_flow_3_sub_0" }),
+      event("s_12", "s_1", "function", "finalizeSupport", 788, 76, { reply: "订单已发货" }, { saved: true }, { flowIndex: 6 }),
     ].map(item => JSON.stringify({ msg: "luban_trace", runId, traceEvent: item })).join("\n");
   }
 

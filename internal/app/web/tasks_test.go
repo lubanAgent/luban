@@ -28,7 +28,7 @@ func TestTaskInputKeepsSignedURLsEncryptedAndOutOfPreview(t *testing.T) {
 	if _, err := p.modelCipher(true); err != nil {
 		t.Fatal(err)
 	}
-	input := json.RawMessage(`{"attachment":"https://files.example/asr.txt?token=fixture-secret"}`)
+	input := json.RawMessage(`{"attachment":"https://files.example/notes.txt?token=fixture-secret"}`)
 	sealed, err := p.sealTask("run_one", taskMaterial{Input: input})
 	if err != nil {
 		t.Fatal(err)

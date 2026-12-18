@@ -23,12 +23,12 @@ func (f doerFunc) Do(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestProjectModelInvokerCanUseExistingHostGateway(t *testing.T) {
 	hostGateway := &scriptedInvoker{responses: []ModelResponse{{
-		Content: []ModelPart{{Type: PartText, Text: "company gateway response"}},
+		Content: []ModelPart{{Type: PartText, Text: "custom gateway response"}},
 	}}}
 	rt, err := New(Options{
 		Config: Config{Agents: map[string]AgentConfig{
-			"admissions": {
-				ProjectKey: "company-admissions",
+			"summary": {
+				ProjectKey: "demo-project",
 				Flow: []NodeConfig{{
 					ModelName:    "qwen3.7-plus",
 					SystemPrompt: "Answer briefly.",
@@ -36,7 +36,7 @@ func TestProjectModelInvokerCanUseExistingHostGateway(t *testing.T) {
 			},
 		}},
 		ProjectModels: map[string]map[string]ModelInvoker{
-			"company-admissions": {"qwen3.7-plus": hostGateway},
+			"demo-project": {"qwen3.7-plus": hostGateway},
 		},
 	})
 	if err != nil {
@@ -49,13 +49,13 @@ func TestProjectModelInvokerCanUseExistingHostGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	result, err := rt.Run(newGinContextForAgentTest(t), "admissions", Request{
+	result, err := rt.Run(newGinContextForAgentTest(t), "summary", Request{
 		Messages: []Message{{Role: RoleUser, Content: []Part{{Type: PartText, Text: "hello"}}}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result != "company gateway response" {
+	if result != "custom gateway response" {
 		t.Fatalf("Run result = %#v", result)
 	}
 	requests := hostGateway.snapshot()
@@ -112,18 +112,18 @@ func TestProjectModelRoutingIsolatesConcurrentCredentials(t *testing.T) {
 	}))
 	defer gateway.Close()
 	projects := map[string][]ModelConnection{
-		"school":  {{BaseURL: gateway.URL + "/school/chat/completions", APIKey: "school-key"}, {ModelList: []string{"special"}, BaseURL: gateway.URL + "/special/chat/completions", APIKey: "special-key"}},
-		"trustee": {{BaseURL: gateway.URL + "/trustee/chat/completions", APIKey: "trustee-key"}},
+		"catalog": {{BaseURL: gateway.URL + "/catalog/chat/completions", APIKey: "catalog-key"}, {ModelList: []string{"special"}, BaseURL: gateway.URL + "/special/chat/completions", APIKey: "special-key"}},
+		"support": {{BaseURL: gateway.URL + "/support/chat/completions", APIKey: "support-key"}},
 	}
 	rt, err := New(Options{Projects: projects})
 	if err != nil {
 		t.Fatal(err)
 	}
 	// Mutating the source after construction must not redirect a request.
-	projects["school"][0].APIKey = "changed"
+	projects["catalog"][0].APIKey = "changed"
 	var workers sync.WaitGroup
 	for i := 0; i < 12; i++ {
-		for _, target := range []struct{ project, model string }{{"school", "same"}, {"trustee", "same"}, {"school", "special"}} {
+		for _, target := range []struct{ project, model string }{{"catalog", "same"}, {"support", "same"}, {"catalog", "special"}} {
 			workers.Add(1)
 			go func(project, model string) {
 				defer workers.Done()
@@ -145,7 +145,7 @@ func TestProjectModelRoutingIsolatesConcurrentCredentials(t *testing.T) {
 		}
 	}
 	workers.Wait()
-	for _, key := range []string{"/school/chat/completions|same|Bearer school-key", "/trustee/chat/completions|same|Bearer trustee-key", "/special/chat/completions|special|Bearer special-key"} {
+	for _, key := range []string{"/catalog/chat/completions|same|Bearer catalog-key", "/support/chat/completions|same|Bearer support-key", "/special/chat/completions|special|Bearer special-key"} {
 		if seen[key] != 12 {
 			t.Errorf("request %s count = %d", key, seen[key])
 		}
@@ -446,13 +446,13 @@ func TestModelFailuresAreRedactedAndPreserveErrorChain(t *testing.T) {
 func TestDBScopeSharesInjectedConnectionAndExpires(t *testing.T) {
 	db := &gorm.DB{}
 	var retained *gin.Context
-	rt, err := New(Options{Config: Config{Agents: map[string]AgentConfig{"a": {Flow: []NodeConfig{{Func: "read"}}}}}, Databases: map[string]*gorm.DB{"school": db}})
+	rt, err := New(Options{Config: Config{Agents: map[string]AgentConfig{"a": {Flow: []NodeConfig{{Func: "read"}}}}}, Databases: map[string]*gorm.DB{"catalog": db}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := rt.Register(map[string]any{"read": func(ctx *gin.Context) error {
 		retained = ctx.Copy()
-		got, err := DB(ctx, "school")
+		got, err := DB(ctx, "catalog")
 		if got != db {
 			return errors.New("wrong connection")
 		}
@@ -463,7 +463,7 @@ func TestDBScopeSharesInjectedConnectionAndExpires(t *testing.T) {
 	if _, err := rt.Run(newGinContextForAgentTest(t), "a", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := DB(retained, "school"); err == nil {
+	if _, err := DB(retained, "catalog"); err == nil {
 		t.Fatal("retained context exposed DB after Run")
 	}
 }

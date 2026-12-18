@@ -19,7 +19,7 @@ function toBase64(blob) {
 function validatePath(path) {
   if(!path || encoder.encode(path).length>255 || /[\\:\u0000-\u001f\u007f]/u.test(path) ||
      path.split('/').some(p=>!p || p==='.' || p==='..')){
-    throw Error('请输入有效的相对路径，例如 references/告警手册.md');
+    throw Error('请输入有效的相对路径，例如 references/纪要模板.md');
   }
 }
 
@@ -125,7 +125,7 @@ export function skillFiles({instructions='',attachments=[],path,editable=false,s
   function pathAction(kind,file=null){
     closeAction();error.textContent='';
     const input=text(kind==='rename'?file.path:target?target+'/':'');
-    input.placeholder=kind==='folder'?'references':'references/排查手册.md';
+    input.placeholder=kind==='folder'?'references':'references/纪要模板.md';
     const ok=button('确定',()=>{
       try{
         const path=input.value.trim();

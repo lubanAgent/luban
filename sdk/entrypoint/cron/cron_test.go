@@ -11,7 +11,7 @@ import (
 )
 
 func TestJobContinuesAfterItemErrorAndIsolatesContext(t *testing.T) {
-	rootErr := errors.New("bad lecture")
+	rootErr := errors.New("bad job")
 	processed := make([]string, 0, 3)
 	rt, err := luban.New(luban.Options{Config: luban.Config{Agents: map[string]luban.AgentConfig{
 		"cron": {Flow: []luban.NodeConfig{{Func: "Handle"}}},

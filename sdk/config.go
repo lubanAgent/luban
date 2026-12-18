@@ -102,7 +102,7 @@ func (c *SubAgentConfig) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// UnmarshalYAML supports the loader used by record-style env.LoadConf without
+// UnmarshalYAML supports host configuration loaders without
 // importing that loader or a YAML package into the SDK implementation.
 func (c *SubAgentConfig) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	type plain SubAgentConfig

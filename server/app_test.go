@@ -186,9 +186,9 @@ func TestRouteConflictDoesNotPartiallyMount(t *testing.T) {
 
 func TestHTTPAgentCanBeExcludedForBusinessControlledEntry(t *testing.T) {
 	assets := fixture(t)
-	assets["agents/admissions/agent.json"] = &fstest.MapFile{Data: []byte(`{"flow":[{"modelName":"demo","systemPrompt":"admissions"}]}`)}
+	assets["agents/offline/agent.json"] = &fstest.MapFile{Data: []byte(`{"flow":[{"modelName":"demo","systemPrompt":"offline"}]}`)}
 	app, _, _ := newApp(t, assets, func(options *server.Options) {
-		options.ExcludeHTTPAgents = []string{"admissions"}
+		options.ExcludeHTTPAgents = []string{"offline"}
 	})
 	engine := gin.New()
 	if err := app.RegisterHTTP(engine); err != nil {
@@ -198,8 +198,8 @@ func TestHTTPAgentCanBeExcludedForBusinessControlledEntry(t *testing.T) {
 	for _, route := range engine.Routes() {
 		paths[route.Path] = true
 	}
-	if paths["/luban/ai/agent/admissions"] {
-		t.Fatal("business-controlled admissions Agent route was auto-mounted")
+	if paths["/luban/ai/agent/offline"] {
+		t.Fatal("business-controlled offline Agent route was auto-mounted")
 	}
 	if !paths["/luban/ai/agent/summary"] {
 		t.Fatal("other Agent route was removed by an exclusion")
@@ -237,7 +237,7 @@ func TestInjectedModelAndDatabaseOverrideUnusedCredentials(t *testing.T) {
       baseUrl: ${UNUSED_MODEL_URL}
       apiKey: ${UNUSED_MODEL_KEY}
 databases:
-  school:
+  catalog:
     driver: mysql
     dsn: ${UNUSED_DB_DSN}
 `)}
@@ -256,12 +256,12 @@ databases:
 		ProjectModels: map[string]map[string]luban.ModelInvoker{
 			"demo": {"deepseek-chat": model},
 		},
-		Databases: map[string]*gorm.DB{"school": db},
+		Databases: map[string]*gorm.DB{"catalog": db},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if selected, ok := app.Database("school"); !ok || selected != db {
+	if selected, ok := app.Database("catalog"); !ok || selected != db {
 		t.Fatal("injected database did not override configured database")
 	}
 	engine := gin.New()
@@ -304,7 +304,7 @@ func TestAgentLocalSkillLoadsAndMissingSkillFails(t *testing.T) {
 }
 
 func TestCLIAndInjectedDBLifecycle(t *testing.T) {
-	app, _, output := newApp(t, fixture(t), func(options *server.Options) { options.Databases = map[string]*gorm.DB{"school": {}} })
+	app, _, output := newApp(t, fixture(t), func(options *server.Options) { options.Databases = map[string]*gorm.DB{"catalog": {}} })
 	handled, code := app.RunCLI([]string{"run", "callsummary", "--input", `{"callId":7,"text":"hello"}`})
 	if !handled || code != 0 || !strings.Contains(output.String(), `"summary":"summary: hello"`) {
 		t.Fatalf("CLI result %v %d %s", handled, code, output.String())

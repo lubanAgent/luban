@@ -3,6 +3,7 @@
 package main
 
 import (
+	_ "embed"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -16,7 +17,10 @@ import (
 	lubanhttp "github.com/lubanAgent/luban/sdk/entrypoint/http"
 )
 
-const sampleInput = `{"text":"客户：想了解周末的课程。顾问：明天下午发课程安排，再电话确认。"}`
+//go:embed agent.json
+var exampleConfig []byte
+
+const sampleInput = `{"text":"客户：订单什么时候送达？客服：明天下午确认配送时间，再电话回复。"}`
 
 func main() {
 	if err := run(); err != nil {
@@ -26,7 +30,7 @@ func main() {
 }
 
 func run() error {
-	configPath := flag.String("config", "examples/call-summary/agent.json", "Agent JSON 配置路径，相对于当前工作目录")
+	configPath := flag.String("config", "", "指定外部 Agent JSON 文件，默认使用示例内置配置")
 	listen := flag.String("listen", "", "可选：监听地址，例如 127.0.0.1:8080；默认只执行一次内存请求")
 	flag.Parse()
 
@@ -63,9 +67,13 @@ func run() error {
 }
 
 func newRuntime(configPath string) (*luban.Runtime, error) {
-	raw, err := os.ReadFile(configPath)
-	if err != nil {
-		return nil, fmt.Errorf("读取配置：%w", err)
+	raw := exampleConfig
+	if configPath != "" {
+		var err error
+		raw, err = os.ReadFile(configPath)
+		if err != nil {
+			return nil, fmt.Errorf("读取配置失败 %w", err)
+		}
 	}
 	var config luban.Config
 	if err := json.Unmarshal(raw, &config); err != nil {

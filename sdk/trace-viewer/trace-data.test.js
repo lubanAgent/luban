@@ -11,7 +11,7 @@ function event(spanId, parentSpanId = "", overrides = {}) {
   };
 }
 
-test("parses SDK JSON, logkit wrappers, nested JSON strings and mixed business lines", () => {
+test("parses SDK JSON, structured log envelopes, nested JSON strings and mixed business lines", () => {
   const content = [
     JSON.stringify({ msg: "luban_trace", traceEvent: event("s_1", "", { type: "run" }) }),
     "ordinary business log",
@@ -104,7 +104,7 @@ test("keeps all events visible when parent logs are missing or span IDs collide"
 
 test("truncated run still exposes the received model and Skill below missing agent spans", () => {
   const view = buildRun([
-    event("s_2", "s_1", { name: "prepareTrustee" }),
+    event("s_2", "s_1", { name: "prepareSupport" }),
     event("s_9", "s_8", { type: "agent", name: "luban_flow_3",
       agentName: "luban_flow_3", output: { transferTo: "luban_flow_3_sub_0" } }),
     event("s_13", "s_12", { type: "model", name: "model" }),
@@ -140,28 +140,28 @@ test("tokens come only from real model responses and mark missing usage", () => 
 });
 
 test("older logs gain configured business descriptions without changing technical identity", () => {
-  const config = readConfig(JSON.stringify({ trustee: {
-    description: "托管智能体",
+  const config = readConfig(JSON.stringify({ support: {
+    description: "支持助手",
     flow: [
-      { func: "prepareTrustee", description: "准备会话资料" },
+      { func: "prepareSupport", description: "整理问题" },
       { modelName: "model-A", description: "前置检查", subAgents: [{
-        modelName: "model-B", description: "subAgentId=9；门店员工\n负责跟进"
+        modelName: "model-B", description: "售后助手\n负责跟进"
       }] },
     ],
   } }));
   const events = [
-    event("s_2", "s_1", { type: "function", name: "prepareTrustee", flowIndex: 0 }),
+    event("s_2", "s_1", { type: "function", name: "prepareSupport", flowIndex: 0 }),
     event("s_3", "s_1", { type: "agent", name: "model-A", flowIndex: 1 }),
     event("s_4", "s_3", { type: "agent", name: "luban_flow_1", agentName: "luban_flow_1" }),
     event("s_5", "s_4", { type: "agent", name: "luban_flow_1_sub_0", agentName: "luban_flow_1_sub_0" }),
     event("s_6", "s_5", { type: "model", name: "model-B" }),
   ];
   const described = describeEvents(events, config);
-  assert.equal(described[0].name, "prepareTrustee");
-  assert.equal(displayName(described[0]), "准备会话资料");
+  assert.equal(described[0].name, "prepareSupport");
+  assert.equal(displayName(described[0]), "整理问题");
   assert.equal(displayName(described[1]), "前置检查");
   assert.equal(displayName(described[2]), "主 Agent · 前置检查");
-  assert.equal(displayName(described[3]), "子 Agent · 门店员工");
+  assert.equal(displayName(described[3]), "子 Agent · 售后助手");
   assert.equal(displayName(described[4]), "模型调用");
   assert.equal(displayName({ type: "skill", name: "skill", input: { arguments: '{"skill":"skill60778"}' } }),
     "加载 Skill · skill60778");
@@ -170,7 +170,7 @@ test("older logs gain configured business descriptions without changing technica
 
 test("old transfer logs display selector and child as sequential siblings", () => {
   const old = [
-    event("s_1", "", { type: "run", name: "trustee", durationNs: 32000000000 }),
+    event("s_1", "", { type: "run", name: "support", durationNs: 32000000000 }),
     event("s_8", "s_1", { type: "agent", name: "model", flowIndex: 3, durationNs: 31000000000 }),
     event("s_9", "s_8", { type: "agent", name: "luban_flow_3",
       durationNs: 3800000000, output: { transferTo: "luban_flow_3_sub_0" } }),
@@ -220,7 +220,7 @@ test("single-agent flow shows one row while retaining the adapter event in detai
 
 test("selector and sub Agent render as siblings with their own model, Skill and Tool", () => {
   const view = buildRun([
-    event("s_1", "", { type: "run", name: "trustee" }),
+    event("s_1", "", { type: "run", name: "support" }),
     event("s_8", "s_1", { type: "agent", name: "route-model", flowIndex: 3,
       durationNs: 32000000000 }),
     event("s_9", "s_8", { type: "agent", name: "luban_flow_3", agentName: "luban_flow_3",
@@ -230,7 +230,7 @@ test("selector and sub Agent render as siblings with their own model, Skill and 
       agentName: "luban_flow_3_sub_0", startedAt: "2026-10-14T02:24:30.002Z" }),
     event("s_13", "s_12", { type: "model", name: "sub-model" }),
     event("s_14", "s_12", { type: "skill", name: "skill" }),
-    event("s_16", "s_12", { type: "tool", name: "send_wx_msg" }),
+    event("s_16", "s_12", { type: "tool", name: "lookup_order" }),
   ]);
   const [selector, child] = view.displayRoots[0].displayChildren;
   assert.deepEqual([selector.event.spanId, child.event.spanId], ["s_9", "s_12"]);

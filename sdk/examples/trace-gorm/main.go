@@ -3,7 +3,7 @@
 //	go run ./sdk/examples/trace-gorm > /tmp/luban-trace.ndjson
 //
 // This example uses a fake model and a temporary SQLite file. It reads no
-// company configuration, calls no real model, and never touches a remote DB.
+// deployment configuration, calls no real model, and never touches a remote DB.
 package main
 
 import (

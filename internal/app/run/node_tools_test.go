@@ -71,7 +71,7 @@ func TestWorkflowMCPScopedDiscovery(t *testing.T) {
 	type args struct {
 		Query string `json:"query"`
 	}
-	mcp.AddTool(server, &mcp.Tool{Name: "lookup", Description: "read a record", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, req *mcp.CallToolRequest, a args) (*mcp.CallToolResult, args, error) {
+	mcp.AddTool(server, &mcp.Tool{Name: "lookup", Description: "read an item", Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}}, func(ctx context.Context, req *mcp.CallToolRequest, a args) (*mcp.CallToolResult, args, error) {
 		calls.Add(1)
 		return nil, a, nil
 	})

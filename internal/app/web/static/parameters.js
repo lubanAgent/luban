@@ -31,13 +31,13 @@ export function parameters(title, initial, {formFields=false}={}) {
   function add(name='',spec={type:'string'},required=false){
     const key=text(name);
     key.placeholder='字段名';key.setAttribute('aria-label',title+'字段名');
-    const description=formFields?null:el('input',{value:spec.description||'',placeholder:'例如：需要查询的服务名称','aria-label':title+'字段说明'});
+    const description=formFields?null:el('input',{value:spec.description||'',placeholder:'例如：需要统计的文本','aria-label':title+'字段说明'});
     const choices=formFields?{string:'文本',file:'文件'}:types;
     const selected=formFields&&spec.format==='binary'?'file':spec.type;
     const type=el('select',{'aria-label':title+'字段类型'},...Object.entries(choices).map(([k,label])=>option(k,label,k===selected)));
     const check=formFields?null:el('input',{type:'checkbox',checked:required});
     const display=text(spec.title), example=text(spec.examples?.length?String(spec.examples[0]):'');
-    display.placeholder='例如：服务名';key.placeholder=formFields?'例如：service':'字段名';
+    display.placeholder='例如：会议记录';key.placeholder=formFields?'例如：notes':'例如：text';
     const entry={key,description,storedDescription:spec.description,type,check,display,example};
     const remove=button('移除',()=>{entries.splice(entries.indexOf(entry),1);row.remove();dirty=true;scope.dispatchEvent(new Event('change',{bubbles:true}));});
     const exampleField=field('示例值',example);

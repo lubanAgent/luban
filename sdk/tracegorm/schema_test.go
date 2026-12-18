@@ -83,16 +83,12 @@ func privateColumnNames(table string) []string {
 	return columns
 }
 
-func TestProductionDDLMatchesSpecAndPrivateRows(t *testing.T) {
+func TestProductionDDLMatchesRowsAndAllSpanShards(t *testing.T) {
 	sqlBytes, err := os.ReadFile("../../sql/trace/001_create_tables.mysql.sql")
 	if err != nil {
 		t.Fatal(err)
 	}
-	specBytes, err := os.ReadFile("../../docs/specs/record-sdk-trace.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sql, spec := string(sqlBytes), string(specBytes)
+	sql := string(sqlBytes)
 	if got := strings.Count(sql, "CREATE TABLE "); got != 21 {
 		t.Fatalf("expected 21 DDL tables, got %d", got)
 	}
@@ -102,6 +98,7 @@ func TestProductionDDLMatchesSpecAndPrivateRows(t *testing.T) {
 	for index := range spanShardCount {
 		tables = append(tables, spanTableByIndex(index))
 	}
+	var firstShard string
 	for _, table := range tables {
 		start := strings.Index(sql, "CREATE TABLE "+table+" (")
 		if start < 0 {
@@ -116,16 +113,20 @@ func TestProductionDDLMatchesSpecAndPrivateRows(t *testing.T) {
 			t.Fatalf("DDL table comment missing: %s", table)
 		}
 
-		example := statement
-		if table != runTable && table != "tblLubanTraceSpan0" {
+		if table == spanTableByIndex(0) {
+			firstShard = statement
+		} else if table != runTable {
+			// All partitions must have the same columns, indexes and constraints.
 			suffix := strings.TrimPrefix(table, "tblLubanTraceSpan")
-			example = strings.ReplaceAll(example, table, "tblLubanTraceSpan0")
-			example = strings.ReplaceAll(example, "uk_trace_span_identity"+suffix, "uk_trace_span_identity0")
-			example = strings.ReplaceAll(example, "idx_trace_span_time"+suffix, "idx_trace_span_time0")
-			example = strings.ReplaceAll(example, "Span分表"+suffix, "Span分表0")
-		}
-		if !strings.Contains(spec, example) {
-			t.Fatalf("DDL differs from Spec: %s", table)
+			normalized := strings.NewReplacer(
+				table, spanTableByIndex(0),
+				"uk_trace_span_identity"+suffix, "uk_trace_span_identity0",
+				"idx_trace_span_time"+suffix, "idx_trace_span_time0",
+				"Span分表"+suffix, "Span分表0",
+			).Replace(statement)
+			if normalized != firstShard {
+				t.Fatalf("schema differs from first span shard: %s", table)
+			}
 		}
 
 		expectedColumns := privateColumnNames(table)

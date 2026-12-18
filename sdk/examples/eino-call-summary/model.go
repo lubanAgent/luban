@@ -14,7 +14,7 @@ type demoModel struct{}
 var _ model.BaseChatModel = demoModel{}
 
 func (demoModel) Generate(context.Context, []*schema.Message, ...model.Option) (*schema.Message, error) {
-	return schema.AssistantMessage("客户想了解周末课程，顾问将于明天下午发送课程安排并电话确认。", nil), nil
+	return schema.AssistantMessage("客户询问订单送达时间，客服将于明天下午确认配送时间并电话回复。", nil), nil
 }
 
 func (demoModel) Stream(context.Context, []*schema.Message, ...model.Option) (*schema.StreamReader[*schema.Message], error) {

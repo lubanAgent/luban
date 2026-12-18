@@ -17,7 +17,7 @@ type Options struct {
 	Models   map[string]ModelInvoker
 	Projects map[string][]ModelConnection
 	// ProjectModels overrides selected models with host-owned invokers scoped
-	// to a project. This lets a company reuse an existing model gateway client
+	// to a project. This lets a host reuse an existing model gateway client
 	// without making the SDK depend on that client's package.
 	ProjectModels map[string]map[string]ModelInvoker
 	// ProjectDefaults supplies one service-owned fallback invoker per project.

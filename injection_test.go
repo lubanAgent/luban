@@ -14,9 +14,6 @@ import (
 	"testing/fstest"
 
 	"github.com/gin-gonic/gin"
-	_ "github.com/lubanAgent/luban/agents"
-	_ "github.com/lubanAgent/luban/agents/callsummary"
-	"github.com/lubanAgent/luban/models"
 	luban "github.com/lubanAgent/luban/sdk"
 	"github.com/lubanAgent/luban/server"
 	"gorm.io/driver/sqlite"
@@ -28,7 +25,7 @@ import (
 func injectionAssets(t *testing.T) fs.FS {
 	t.Helper()
 	files := fstest.MapFS{
-		"conf/luban.yaml": {Data: []byte("http:\n  excludeAgents: [admissions]\nllm:\n  admissions:\n    - baseUrl: https://fake.test/v1\n      apiKey: test-key\n")},
+		"conf/luban.yaml": {Data: []byte("llm:\n  demo:\n    - baseUrl: https://fake.test/v1\n      apiKey: test-key\n")},
 	}
 	source := os.DirFS(".")
 	err := fs.WalkDir(source, "agents", func(name string, entry fs.DirEntry, err error) error {
@@ -122,7 +119,7 @@ func TestHostModelInvokerOverridesLubanHTTPForItsProject(t *testing.T) {
 	app, err := server.New(server.Options{Assets: injectionAssets(t),
 		HTTPDoer: httpClient,
 		ProjectModels: map[string]map[string]luban.ModelInvoker{
-			"admissions": {"deepseek-chat": invoker},
+			"demo": {"deepseek-chat": invoker},
 		},
 		Stdout: io.Discard,
 		Stderr: io.Discard,
@@ -160,7 +157,7 @@ func TestHostLoggerAndRendererAreUsed(t *testing.T) {
 	app, err := server.New(server.Options{Assets: injectionAssets(t),
 		Logger: logger,
 		ProjectModels: map[string]map[string]luban.ModelInvoker{
-			"admissions": {"deepseek-chat": &failingModel{}},
+			"demo": {"deepseek-chat": &failingModel{}},
 		},
 		Renderer: func(ctx *gin.Context, _ any, err error) {
 			renderCalls++
@@ -201,26 +198,13 @@ func TestGenericDependenciesAreInjectedAndOwnedByHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(
-		&models.Strategy{},
-		&models.StrategyConversation{},
-		&models.StrategyMessage{},
-		&models.StrategyMessageTask{},
-		&models.StrategyGenTask{},
-		&models.AgentDraft{},
-		&models.AgentArtifact{},
-		&models.ConfigItem{},
-	); err != nil {
-		t.Fatal(err)
-	}
-
 	modelClient := &modelHTTP{}
 	app, err := server.New(server.Options{Assets: injectionAssets(t),
 		HTTPDoer: modelClient,
 		Databases: map[string]*gorm.DB{
-			"admissions": db,
+			"catalog": db,
 		},
-		ExcludeHTTPAgents: []string{"admissions"},
+		ExcludeHTTPAgents: []string{"chat"},
 		Stdout:            io.Discard,
 		Stderr:            io.Discard,
 	})
@@ -236,21 +220,11 @@ func TestGenericDependenciesAreInjectedAndOwnedByHost(t *testing.T) {
 	for _, route := range engine.Routes() {
 		routes[route.Method+" "+route.Path] = true
 	}
-	if routes["POST /admissions/mis/strategy/conversation/message"] {
-		t.Fatal("generic bootstrap must not enable admissions business routes")
+	if routes["POST /luban/ai/agent/chat"] || !routes["POST /luban/ai/agent/summary"] {
+		t.Fatalf("unexpected Agent routes: %v", routes)
 	}
-	for _, old := range []string{
-		"POST /admissions/mis/strategy/create",
-		"POST /admissions/mis/strategy/conversation/confirm",
-		"GET /admissions/mis/strategy/conversation/message/result",
-		"GET /admissions/mis/strategy/task/progress",
-	} {
-		if routes[old] {
-			t.Fatalf("old admissions route still exposed: %s", old)
-		}
-	}
-	if routes["POST /luban/ai/agent/admissions"] {
-		t.Fatal("trusted admissions task Agent must not have an automatic public HTTP route")
+	if selected, ok := app.Database("catalog"); !ok || selected != db {
+		t.Fatal("injected database not available")
 	}
 
 	response := httptest.NewRecorder()
@@ -277,59 +251,29 @@ func TestGenericDependenciesAreInjectedAndOwnedByHost(t *testing.T) {
 	_ = sqlDB.Close()
 }
 
-func TestDatabaseInjectionDoesNotImplicitlyEnableBusinessRoutes(t *testing.T) {
-	t.Setenv("LUBAN_API_KEY", "test-key")
-	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+// A host may share the server shutdown sequence without giving up ownership
+// of its database pool. Running callbacks twice must not close a worker twice.
+func TestHostAndAppShareShutdown(t *testing.T) {
+	var shutdown func()
+	app, err := server.New(server.Options{Assets: injectionAssets(t), RegisterShutdown: func(name string, stop func()) {
+		if name != "example" {
+			t.Errorf("unexpected component %q", name)
+		}
+		shutdown = stop
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := server.New(server.Options{Assets: injectionAssets(t),
-		Databases: map[string]*gorm.DB{"admissions": db},
-		Stdout:    io.Discard,
-		Stderr:    io.Discard,
-	})
-	if err != nil {
+	count := 0
+	app.OnShutdown("example", func() { count++ })
+	if shutdown == nil {
+		t.Fatal("shutdown callback missing")
+	}
+	shutdown()
+	if err := app.Close(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = app.Close()
-		if raw, err := db.DB(); err == nil {
-			_ = raw.Close()
-		}
-	})
-	engine := gin.New()
-	if err := app.RegisterHTTP(engine); err != nil {
-		t.Fatal(err)
-	}
-	for _, route := range engine.Routes() {
-		if strings.HasPrefix(route.Path, "/admissions/mis/strategy/") {
-			t.Fatalf("database-only injection exposed business route %s", route.Path)
-		}
-	}
-}
-
-func TestAdmissionsRoutesRemainAbsentWithoutAdmissionsDatabase(t *testing.T) {
-	t.Setenv("LUBAN_API_KEY", "test-key")
-	app, err := server.New(server.Options{Assets: injectionAssets(t),
-		Stdout: io.Discard,
-		Stderr: io.Discard,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := app.Close(); err != nil {
-			t.Error(err)
-		}
-	})
-
-	engine := gin.New()
-	if err := app.RegisterHTTP(engine); err != nil {
-		t.Fatal(err)
-	}
-	for _, route := range engine.Routes() {
-		if strings.HasPrefix(route.Path, "/admissions/") {
-			t.Fatalf("unexpected admissions route without injected DB: %s %s", route.Method, route.Path)
-		}
+	if count != 1 {
+		t.Fatalf("cleanup called %d times", count)
 	}
 }

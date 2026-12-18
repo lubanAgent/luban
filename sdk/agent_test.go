@@ -54,11 +54,11 @@ type agentTestTool struct {
 }
 
 type lookupInput struct {
-	ID int64 `json:"id" jsonschema:"description=Record ID"`
+	ID int64 `json:"id" jsonschema:"description=Item ID"`
 }
 
 func (t *agentTestTool) Name() string        { return "lookup" }
-func (t *agentTestTool) Description() string { return "Look up a record." }
+func (t *agentTestTool) Description() string { return "Look up an item." }
 func (*agentTestTool) Input() any            { return lookupInput{} }
 func (t *agentTestTool) Invoke(_ *gin.Context, input any) (any, error) {
 	t.mu.Lock()
@@ -357,7 +357,7 @@ func TestRunAgentCallsBusinessToolThenReturnsOutput(t *testing.T) {
 
 	ctx := newGinContextForAgentTest(t)
 	request := Request{
-		Messages: []Message{{Role: RoleUser, Content: []Part{{Type: PartText, Text: "Review course 42."}}}},
+		Messages: []Message{{Role: RoleUser, Content: []Part{{Type: PartText, Text: "Review document 42."}}}},
 		Output:   Output[lessonReviewResult](),
 	}
 	result, err := rt.Run(ctx, "agent", request)

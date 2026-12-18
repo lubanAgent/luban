@@ -25,9 +25,8 @@ type serviceConfig struct {
 		Address       string   `yaml:"address"`
 		ExcludeAgents []string `yaml:"excludeAgents"`
 	} `yaml:"http"`
-	BackgroundAgents []string                           `yaml:"backgroundAgents"`
-	LLM              map[string][]luban.ModelConnection `yaml:"llm"`
-	Databases        map[string]models.DatabaseConfig   `yaml:"databases"`
+	LLM       map[string][]luban.ModelConnection `yaml:"llm"`
+	Databases map[string]models.DatabaseConfig   `yaml:"databases"`
 }
 
 type assetsSnapshot struct {

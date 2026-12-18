@@ -31,7 +31,7 @@ type lookupInput struct {
 type lookupTool struct{}
 
 func (lookupTool) Name() string        { return "lookup" }
-func (lookupTool) Description() string { return "Look up a fake record" }
+func (lookupTool) Description() string { return "Look up a sample item" }
 func (lookupTool) Input() any          { return lookupInput{} }
 func (lookupTool) Invoke(_ *gin.Context, input any) (any, error) {
 	value, ok := input.(lookupInput)

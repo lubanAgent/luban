@@ -7,12 +7,12 @@ export function toolEditor(item, save) {
   const definition=item?.definition??{};
   const back=item?'tools/'+item.id:'tools';
   const toolName=el('input',{value:definition.impl_ref??'',required:true,maxlength:item?255:96,
-    autocomplete:'off',spellcheck:'false',placeholder:'例如：search_logs'});
+    autocomplete:'off',spellcheck:'false',placeholder:'例如：count_text'});
   const displayName=text(definition.name,true);
-  displayName.placeholder='例如：服务日志查询';
+  displayName.placeholder='例如：文本计数';
   displayName.maxLength=160;
   const usage=area(definition.description,3);
-  usage.placeholder='例如：已知服务和时间范围时，查询错误日志';
+  usage.placeholder='例如：统计文本的 Unicode 码点数，包含空白';
   const input=parameters('输入参数',definition.input_schema??{type:'object'});
 
   const error=notice();

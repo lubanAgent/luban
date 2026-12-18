@@ -121,7 +121,7 @@ func assertStats(t *testing.T, w *Writer) Stats {
 }
 
 func TestDefaultsAndValidation(t *testing.T) {
-	o, err := (Options{Service: "record"}).normalized()
+	o, err := (Options{Service: "demo"}).normalized()
 	if err != nil || o.QueueSize != 1024 || o.BatchSize != 50 || o.MaxEventBytes != 8<<20 ||
 		o.MaxPendingBytes != 32<<20 || o.BatchBytes != 1<<20 || o.FlushInterval != 250*time.Millisecond ||
 		o.WriteTimeout != 2*time.Second || o.OnError == nil {

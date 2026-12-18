@@ -58,7 +58,7 @@ function connectionPicker(d,mcpConnections){
 function createStep(step, skills, tools, models, functions, registration, mcpConnections, defaults=false) {
   const isModel = step.type === 'model';
   const name = text(step.name, true);
-  name.placeholder = isModel ? '例如：分析异常日志' : '例如：准备告警输入';
+  name.placeholder = isModel ? '例如：生成会议纪要' : '例如：整理输入文本';
   const body = el('div',{class:'node-fields'},field('节点名称',name));
   if (!isModel) {
     const bind=functionBinding(step,functions,registration);

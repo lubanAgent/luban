@@ -7,7 +7,7 @@ import (
 
 func TestSkillTreePaths(t *testing.T) {
 	for _, paths := range [][]string{{"SKILL.md"}, {"SKILL.md/x.txt"}, {"refs", "refs/a.py"}, {"refs/a.py", "refs"}, {"../guide.md"}, {"x.yaml", "x.yaml"}} {
-		d := Definition{Key: "triage", Name: "排查", Instructions: "使用规则"}
+		d := Definition{Key: "notes", Name: "整理纪要", Instructions: "使用规则"}
 		for _, p := range paths {
 			d.Files = append(d.Files, FileInput{Path: p})
 		}

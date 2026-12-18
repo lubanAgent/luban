@@ -46,7 +46,7 @@ New 只校验参数和传入的 Gorm 句柄，不 Ping、不读取 schema，也�
 
 Close 等待超时不会停止后台排空，也不会关闭数据库；可用新的 Context 再次等待。所有已接受事件中只要有最终失败，Close 就返回可被 `errors.Is(err, tracegorm.ErrPersistence)` 识别的错误。队列拒绝的事件单独通过 Stats/OnError 表示。
 
-## 同时保留公司日志
+## 同时写入应用日志
 
 数据库 writer 不自动打印完整 Trace。业务可以组合两个已有接口实现：
 
@@ -101,7 +101,7 @@ Stats 区分 Received、Accepted、Rejected、Persisted、Failed、Pending、Pen
 - span 表保存所有完整事件，包括最终 run 事件；run 表是完成运行的检索摘要。
 - 分表固定为 `CRC32 IEEE(完整 runId 原始字节) % 20`，包含 `run_` 前缀、区分大小写。`tracegorm.SpanTable(runID)` 返回 `tblLubanTraceSpan0`～`19`，同一次 Run 的所有事件在同一张表。跨进程、重试与查询使用同一路由。
 - 空模型输入的外层 Agent span 保存为 `status=skipped`、`skipReason=empty_input`；Run 仍按后续函数实际结果记录。此状态不增加模型、Tool 或 Skill 的虚假 span。`status` 列为 varchar(32)。
-- 公共字段与 record 表一致：自增 `id`、Unix 秒 `create_time/update_time`、默认 0 的 `deleted`。`run_id/span_id` 为 varchar(64)，`kind` 为 varchar(64)。每列和每张表都有中文 `COMMENT`；普通字段有明确 `DEFAULT`。自增 `id` 由数据库生成；`longtext` 类型的 `error_msg/event_json` 按规范必须可空且禁止默认值，SDK 每次写入事件时仍显式赋值。
+- 公共字段包括自增 `id`、Unix 秒 `create_time/update_time`、默认 0 的 `deleted`。`run_id/span_id` 为 varchar(64)，`kind` 为 varchar(64)。每列和每张表都有中文 `COMMENT`；普通字段有明确 `DEFAULT`。自增 `id` 由数据库生成；`longtext` 类型的 `error_msg/event_json` 按规范必须可空且禁止默认值，SDK 每次写入事件时仍显式赋值。
 - `run_id` 是 Run 表唯一键，`(run_id, span_id)` 是 Span 表唯一键；它们继续负责异步重试幂等。
 - span 身份是 `(run_id, span_id)`；重复投递保留首次成功内容。一批数据按分表归组，在同一个事务保存所有分组及 Run 摘要；任一表写入失败则整批回滚。
 - 当前是完成事件：进程中断可能只有部分 span，没有最终 run 行。run 行存在也不能证明没有丢失其他 span。
@@ -134,4 +134,4 @@ node --test sdk/trace-viewer/trace-data.test.js
 
 示例使用假模型和临时 SQLite，输出结构化结果到 stderr，原始 Trace 导出到 stdout，结束删除临时数据库。
 
-开发契约见 [Spec](../../docs/specs/record-sdk-trace.md)；record 的宿主适配另见 [接入指南](../../docs/integration/record-sdk.md)。
+完整的离线示例见 [trace-gorm](../examples/trace-gorm/main.go)。使用 Web 工作台时，按照[平台指南](../../docs/public-platform.md)执行数据库迁移即可。

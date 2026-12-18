@@ -1,5 +1,5 @@
 // This executable verifies package registration after a trimpath build without
-// importing the company's startup adapters or opening external connections.
+// loading deployment configuration or opening external connections.
 package main
 
 import (

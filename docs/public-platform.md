@@ -53,6 +53,8 @@ agents/
 
 **静态 Agent** 沿用 `agents/<业务名>/agent.json`、`skills/` 和 [agents/imports.go](../agents/imports.go) 的 SDK 注册流程。`go run .` 和原有 CLI 仍读取 `conf/luban.yaml`。例如 [会议纪要 Skill](../agents/summary/skills/meeting_notes/SKILL.md) 在 [摘要 Agent](../agents/summary/agent.json) 中按目录名绑定。静态配置与工作台数据独立管理，不会自动相互导入。
 
+调试时选择“按 Run ID 重跑”可以复用历史输入。手动指定目标执行版本后，再输入其他版本的 Run ID 会保留手动选择。重跑会创建新记录，原记录不变。
+
 ## 模型节点的系统提示词
 
 框架保留节点的业务提示词，并按当前节点实际拥有的能力补充使用说明。普通文本调用、业务 Tool 和正常可用的 MCP 工具不额外添加使用说明。工具的适用场景请写在工具描述中。

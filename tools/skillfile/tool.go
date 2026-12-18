@@ -18,7 +18,7 @@ const Name = "read_skill_file"
 const Description = "读取当前节点已绑定 Skill 的文本附件。skill_key 使用 Skill 标识，path 使用 SKILL.md 引用的相对路径。"
 
 // UsagePrompt is shared by local and hosted nodes with readable attachments.
-const UsagePrompt = "【Skill 附件】需要 Skill 正文引用的资料时，调用 read_skill_file，传入该 Skill 的标识和附件相对路径。无需创建目录或下载文件。若返回 invalid_path，请从返回的路径清单中核对文件名。不要推测未成功读取的内容。"
+const UsagePrompt = "【Skill 附件】需要附件时，调用 read_skill_file，传入该 Skill 的标识和正文引用的原始相对路径。读取成功后直接使用返回内容，不要把标题当作文件名或重复读取。若返回 invalid_path，仅从返回的路径清单中核对路径。不要猜测路径或未读到的内容，无需创建目录或下载文件。"
 
 const MaxBytes = 1 << 20
 

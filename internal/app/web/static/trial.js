@@ -97,12 +97,18 @@ export function trialPanel(item,api,{editable,versions,debugRun,useCases}){
       if(ticket===loading)result.textContent=err.message;
     }
   }
-  selected.onchange=selectRevision;
+  // A replay supplies the input. Never replace a manually selected target revision.
+  let revisionChosen=false;
+  selected.onchange=()=>{
+    revisionChosen=true;
+    selectRevision();
+  };
   mode.onchange=()=>{
     render();
     if(mode.value==='replay')loadReplayRuns();
   };
   runID.oninput=()=>{
+    if(revisionChosen)return;
     const source=replayRuns.find(run=>run.run_id===runID.value.trim());
     if(!source)return;
     const revision=String(source.revision);

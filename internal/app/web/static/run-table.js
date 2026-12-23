@@ -1,10 +1,11 @@
 import {taskProgressPanel} from './task-progress.js';
-import {el,link,field,area,catalogTable} from './controls.js';
+import {decide,preview} from './draft.js';
+import {el,link,field,area,catalogTable,button,notice as errorBox} from './controls.js';
 
 const runColumns=['Run ID','输入参数','状态','版本','开始时间','耗时','Token 用量','操作'];
 const statusLabels={queued:'排队中',running:'执行中',waiting:'等待补充',success:'成功',error:'失败',stopped:'已停止',interrupted:'已中断'};
 
-function tokenCounts(usage){
+export function tokenCounts(usage){
   const counts=el('div',{class:'trial-token-usage'});
   for(const [key,label] of [['input','输入'],['output','输出'],['cached','缓存']]){
     const value=usage?.[key];
@@ -18,7 +19,7 @@ function tokenCounts(usage){
   return counts;
 }
 
-function duration(ns){
+export function duration(ns){
   if(ns==null)return '—';
   if(ns<1e9)return (ns/1e6).toFixed(1)+' 毫秒';
   if(ns<60e9)return (ns/1e9).toFixed(2)+' 秒';
@@ -73,9 +74,38 @@ export function taskPath(agent,run,returnTo=''){
   return 'runs/'+encodeURIComponent(agent)+'/'+encodeURIComponent(run)+(query?'?'+query:'');
 }
 
-export function taskDetail(agent,run,api,returnTo,{inline=false}={}){
+export function checkpointLink(agent,cp,revision,label='调试此节点'){
+  const query=new URLSearchParams({run:cp.run_id,trace:cp.trace_run_id,node:cp.node_uid,visit:cp.visit_no||1});
+  if(Number(revision)>0)query.set('base',revision);
+  return link(label,'agents/'+agent+'/edit?'+query,'trial-action');
+}
+
+function actionRequest(action,api,endpoint){
+  const error=errorBox(),mock=area('',2);
+  mock.placeholder='输入合法 JSON，例如 {"ok": true}';
+  const choices=el('div',{class:'actions'});
+  const detail=[action.kind,action.node_uid?'节点 '+action.node_uid:'',action.expires_unix?'确认截止 '+new Date(action.expires_unix*1000).toLocaleTimeString():''].filter(Boolean).join(' · ');
+  for(const [id,title] of [['deny','拒绝'],['mock','使用模拟结果'],['approve','确认本次真实写入']]){
+    choices.append(button(title,async()=>{
+      if(id==='approve'&&!await decide('确认真实写入',el('div',{},
+        el('strong',{},action.name),el('p',{},detail),el('pre',{class:'pre'},preview(action.input)),
+        el('p',{},'此操作可能修改外部系统。授权仅对本次调用有效。')),'允许本次写入'))return;
+      if(!choices.isConnected||Date.now()>=action.expires_unix*1000){error.textContent='确认已失效，请重新运行。';return;}
+      for(const b of choices.children)b.disabled=true;
+      try{
+        const output=id==='mock'?JSON.parse(mock.value):undefined;
+        await api(endpoint+'/actions/'+encodeURIComponent(action.action_id)+'/decision','POST',{decision:id,output});
+        choices.replaceChildren(el('small',{},'决定已提交，等待执行结果…'));
+      }catch(err){error.textContent=err.message;for(const b of choices.children)b.disabled=false;}
+    }));
+  }
+  return el('section',{class:'action-review'},el('strong',{},action.name+' · 等待确认'),el('small',{},detail),
+    el('pre',{class:'pre'},preview(action.input)),field('模拟返回值（可选）',mock),error,choices);
+}
+
+export function taskDetail(agent,run,api,returnTo,{inline=false,onResult,skill=false}={}){
   const current=location.hash;
-  const endpoint='/agents/'+encodeURIComponent(agent)+'/runs/'+encodeURIComponent(run);
+  const endpoint=(skill?'/skills/':'/agents/')+encodeURIComponent(agent)+'/runs/'+encodeURIComponent(run);
   const identity=el('div',{class:'agent-heading-meta'},el('code',{class:'trial-run-id'},run));
   const traces=el('div',{class:'actions task-traces'});
   const notice=el('p',{class:'muted task-refresh-note',role:'status'},'正在读取任务…');
@@ -87,11 +117,11 @@ export function taskDetail(agent,run,api,returnTo,{inline=false}={}){
   const inputBody=el('div');
   const input=el('details',{class:'agent-detail-card task-input',hidden:true},el('summary',{},'完整输入参数'),inputBody);
   const header=inline?el('div',{class:'toolbar debug-task-heading'},el('h2',{},'本次试跑'),
-    link('查看详情',taskPath(agent,run,returnTo),'agent-button')):
+    skill?null:link('查看详情',taskPath(agent,run,returnTo),'agent-button')):
     el('div',{class:'toolbar agent-heading-row'},el('h1',{},'任务详情'),traces);
   const root=el('section',{class:inline?'task-detail debug-task':'workspace agent-detail task-detail'},
     inline?null:link('‹ 返回',returnTo.slice(2)),header,
-    identity,notice,facts,progressPanel.node,outcome,inline?null:input);
+    identity,inline&&!skill?traces:null,notice,facts,progressPanel.node,outcome,inline?null:input);
   const active=()=>root.isConnected&&location.hash===current;
   let failures=0, lastState='', lastInput='', lastStatus='', loaded=false;
   function supplement(reply){
@@ -135,12 +165,14 @@ export function taskDetail(agent,run,api,returnTo,{inline=false}={}){
     if(inputState!==lastInput){
       lastInput=inputState;
       input.hidden=false;
-      inputBody.replaceChildren(el('pre',{class:'pre'},reply.input||'该记录未保存输入参数'),
+      inputBody.replaceChildren(el('pre',{class:'pre'},reply.input_expired?'调试输入已过期，仍可查看结果和 Trace。':reply.input||'该记录未保存输入参数'),
         ...(reply.answers||[]).map(entry=>el('div',{},el('h3',{},entry.question),el('pre',{class:'pre'},entry.answer))));
     }
-    const state=[meta.status,reply.turn,reply.traces?.length].join(':');
+    const action=reply.action;
+    const state=[meta.status,reply.turn,reply.traces?.length,action?.action_id,action?.state].join(':');
     if(state===lastState)return;
     lastState=state;
+    onResult?.(reply);
     identity.replaceChildren(el('strong',{},meta.agent_name),el('code',{class:'trial-run-id'},run));
     if(reply.replay_run_id)identity.append(link('来源 Run '+reply.replay_run_id,taskPath(agent,reply.replay_run_id,returnTo),'trial-run-id'));
     const ids=reply.traces;
@@ -149,7 +181,7 @@ export function taskDetail(agent,run,api,returnTo,{inline=false}={}){
       :reply.turn?[]:[traceLink(agent,run,meta.revision,false,current)]));
     const info=[
       ['状态',statusLabels[meta.status]||meta.status||'未知'],
-      ['版本',meta.revision?'v'+meta.revision:'—'],
+      ['版本',Number(meta.revision)?'v'+meta.revision:'草稿'],
       ['提交时间',new Date(meta.started_at).toLocaleString('zh-CN',{hour12:false})],
       ['执行耗时',meta.duration_ns?duration(meta.duration_ns):'—'],
       ['Token 用量',tokenCounts(meta.token_usage)]
@@ -159,11 +191,35 @@ export function taskDetail(agent,run,api,returnTo,{inline=false}={}){
     const waiting=meta.status==='waiting'&&reply.request;
     const running=['queued','running'].includes(meta.status);
     outcome.hidden=false;
-    outcomeTitle.textContent=waiting?'需要补充材料':running?'任务状态':'执行结果';
-    const result=waiting?supplement(reply):running?
+    const pending=action&&action.state==='pending';
+    outcomeTitle.textContent=pending?'写入确认':waiting?'需要补充材料':running?'任务状态':'执行结果';
+    const result=pending?actionRequest(action,api,endpoint):waiting?supplement(reply):running?
       el('p',{class:'muted'},'任务在后台执行。可以关闭页面，稍后从任务记录回来查看。'):
       reply.error?el('p',{class:'notice',role:'alert'},reply.error):runOutput(reply.output,api);
     outcomeBody.replaceChildren(result);
+    if(reply.simulated)outcomeBody.prepend(el('p',{class:'badge'},'含模拟结果 · 未验证真实写入'));
+    if(reply.check)outcomeBody.append(el('p',{},'用例检查 · '+preview(reply.check)));
+    if((running||waiting)&&!onResult){
+      const stop=button('停止运行',async()=>{
+        try{stop.disabled=true;await api(endpoint+'/stop','POST',{});await load();}
+        catch(err){notice.hidden=false;notice.textContent=err.message;stop.disabled=false;}
+      });
+      outcomeBody.append(stop);
+    }
+    if(!inline&&!running){
+      const row=el('div',{class:'actions'});
+      outcomeBody.append(row);
+      api(endpoint+'/checkpoints').then(items=>{
+        if(!row.isConnected)return;
+        if(!['single','suffix'].includes(reply.scope))row.append(link('用这次输入调试',
+          'agents/'+agent+'/edit?'+new URLSearchParams({run,...(Number(meta.revision)?{base:meta.revision}:{})}),'trial-action'));
+        for(const cp of items||[]){
+          const index=(reply.traces||[]).indexOf(cp.trace_run_id);
+          const label=(reply.traces?.length>1?'第 '+(index+1)+' 次 · ':'')+'调试第 '+cp.step_no+' 步';
+          row.append(checkpointLink(agent,cp,meta.revision,label));
+        }
+      }).catch(()=>{});
+    }
     if(reply.artifacts?.length){
       const files=el('ul',{});
       reply.artifacts.forEach((file,index)=>{
@@ -194,7 +250,7 @@ export function taskDetail(agent,run,api,returnTo,{inline=false}={}){
       if(progressOnly){
         const snapshot=await api(endpoint+'/progress');
         if(!active())return;
-        if(snapshot.status===lastStatus){
+        if(snapshot.status===lastStatus&&!snapshot.action&&!lastState.includes('pending')){
           progressPanel.update(snapshot.progress,snapshot.status);
           failures=0;
           notice.hidden=true;
@@ -239,7 +295,7 @@ export function runTable(rows,returnTo=''){
       el('td',{class:'trial-input-cell'},
         el('span',{class:'trial-input-preview',title:preview},preview||'—')),
       status,
-      el('td',{},run.revision?'v'+run.revision:'—'),
+      el('td',{},Number(run.revision)?'v'+run.revision:'草稿'),
       el('td',{},el('time',{datetime:run.started_at},new Date(run.started_at).toLocaleString('zh-CN',{hour12:false}))),
       el('td',{},duration(run.duration_ns)),
       el('td',{},tokenCounts(run.token_usage)),

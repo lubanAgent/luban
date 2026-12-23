@@ -244,3 +244,11 @@ func unavailable(value any, reason string) json.RawMessage {
 	})
 	return data
 }
+
+// ID returns the recorder's identifier or an empty ID when tracing is off.
+func (s *Span) ID() string {
+	if s == nil {
+		return ""
+	}
+	return s.event.SpanID
+}

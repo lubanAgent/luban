@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -21,6 +22,7 @@ import (
 const trialService = "luban-hosted-trial"
 
 func (p *Platform) mountRuns(api *gin.RouterGroup) {
+	p.mountDebug(api)
 	api.GET("/runs", p.allTrialHistory)
 	api.PUT("/agents/:id/execution-revision", p.setExecutionRevision)
 	api.POST("/agents/:id/runs", p.startTrial)
@@ -55,6 +57,8 @@ type execution struct {
 	RunID        string         `json:"run_id"`
 	Output       any            `json:"output"`
 	Revision     uint64         `json:"revision,omitempty"`
+	Expected     string         `json:"-"`
+	Simulated    bool           `json:"simulated,omitempty"`
 	TraceWarning string         `json:"trace_warning,omitempty"`
 	Error        string         `json:"error,omitempty"`
 }
@@ -71,7 +75,8 @@ func (p *Platform) setExecutionRevision(c *gin.Context) {
 		return
 	}
 	var input struct {
-		Revision uint64 `json:"revision"`
+		Epoch    *uint64 `json:"execution_epoch"`
+		Revision uint64  `json:"revision"`
 	}
 	if !body(c, &input) {
 		return
@@ -80,7 +85,7 @@ func (p *Platform) setExecutionRevision(c *gin.Context) {
 		fail(c, store.Invalid("请选择有效的执行版本"))
 		return
 	}
-	if err := store.SetExecutionRevision(p.db(c), member(c), id, input.Revision); err != nil {
+	if err := store.SetExecutionIfCurrent(p.db(c), member(c), id, input.Revision, input.Epoch); err != nil {
 		fail(c, err)
 		return
 	}
@@ -131,7 +136,12 @@ func (p *Platform) startTrial(c *gin.Context) {
 	if !ok {
 		return
 	}
-	reply, err := p.executeTrial(c.Request.Context(), member(c), item, submission.Input, "agent_trial", nil)
+	plan, _, err := newPlan(p.db(c), member(c), item, debugSubmission{Config: configChoice{Source: "revision"}}, "execute", nil)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	reply, err := p.executeTrial(c.Request.Context(), member(c), item, submission.Input, "agent_trial", nil, plan, taskRun{})
 	if err != nil {
 		if reply.RunID == "" {
 			fail(c, err)
@@ -144,37 +154,80 @@ func (p *Platform) startTrial(c *gin.Context) {
 	c.JSON(http.StatusOK, reply)
 }
 
-func (p *Platform) executeTrial(ctx context.Context, actor store.Member, item store.Detail, raw json.RawMessage, businessType string, progress *progressTracker) (execution, error) {
+func (p *Platform) functionsFor(db *gorm.DB, actor store.Member, w *run.Window) (map[string]any, error) {
+	functions := make(map[string]any)
+	bindings := make(map[string]uint64)
+	for _, step := range w.Definition.Flow {
+		if step.Type != "function" {
+			continue
+		}
+		binding, err := store.GetWorkflowFunction(db, actor, step.FunctionID)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, err
+		}
+		if errors.Is(err, gorm.ErrRecordNotFound) || !binding.Enabled || binding.FunctionKey != step.Func {
+			return nil, store.Invalid("Workflow 函数未绑定、停用或不可用：" + step.Func)
+		}
+		if previous, exists := bindings[step.Func]; exists && previous != binding.ID {
+			return nil, store.Invalid("Workflow 中同名函数须绑定同一条登记：" + step.Func)
+		}
+		impl := p.WorkflowFunctions[binding.ImplRef]
+		if impl == nil {
+			return nil, store.Invalid("Workflow 函数尚未部署：" + step.Func)
+		}
+		functions[step.Func] = impl
+		w.ReadOnlyFunctions[step.Func] = binding.ImplRef == "normalize_text"
+		if policy, ok := p.ReplayPolicies[binding.ImplRef]; ok {
+			w.ReplayPolicies[step.Func] = policy
+		}
+		bindings[step.Func] = binding.ID
+	}
+	return functions, nil
+}
+
+func (p *Platform) executeTrial(ctx context.Context, actor store.Member, item store.Detail, raw json.RawMessage, businessType string, progress *progressTracker, plan *runPlan, task taskRun) (execution, error) {
 
 	if !item.Enabled || item.Deleted {
 		return execution{}, store.Invalid("此智能体已停用或删除")
 	}
 	db := p.DB.WithContext(ctx)
 	d := item.Definition
-	functions := make(map[string]any)
-	bindings := make(map[string]uint64)
-	for _, step := range d.Flow {
-		if step.Type != "function" {
-			continue
+	var w *run.Window
+	var err error
+	if plan == nil {
+		plan, w, err = newPlan(db, actor, item, debugSubmission{Config: configChoice{Source: "revision"}}, "execute", nil)
+		if err == nil {
+			plan.Row.RunID = task.RunID
+			plan.Row.ExpiresAt = time.Now().UTC().Add(materialTTL)
 		}
-		binding, err := store.GetWorkflowFunction(db, actor, step.FunctionID)
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return execution{}, err
-		}
-		if errors.Is(err, gorm.ErrRecordNotFound) || !binding.Enabled || binding.FunctionKey != step.Func {
-			return execution{}, store.Invalid("Workflow 函数未绑定、停用或不可用：" + step.Func)
-		}
-		if previous, exists := bindings[step.Func]; exists && previous != binding.ID {
-			return execution{}, store.Invalid("Workflow 中同名函数须绑定同一条登记：" + step.Func)
-		}
-		impl := p.WorkflowFunctions[binding.ImplRef]
-		if impl == nil {
-			return execution{}, store.Invalid("Workflow 函数尚未部署：" + step.Func)
-		}
-		functions[step.Func] = impl
-		bindings[step.Func] = binding.ID
+	} else {
+		w, err = plan.window(db, actor, d)
 	}
-	input, err := run.Input(d, raw)
+	if err != nil {
+		return execution{}, err
+	}
+	w.TrustedEntry = plan.Row.SourceTraceID != ""
+	d = w.Definition
+	functions, err := p.functionsFor(db, actor, w)
+	if err != nil {
+		return execution{}, err
+	}
+	if next := plan.Config.PrepareEntryFor; next != "" {
+		for _, n := range item.Definition.Flow {
+			if n.NodeUID == next && n.Type == "function" {
+				binding, e := store.GetWorkflowFunction(db, actor, n.FunctionID)
+				if e != nil {
+					return execution{}, e
+				}
+				if policy, ok := p.ReplayPolicies[binding.ImplRef]; ok {
+					w.ReplayPolicies[n.Func] = policy
+				}
+			}
+		}
+	}
+	input, err := w.Input(raw, functions)
+	raw = run.EntryValue(raw)
+
 	if err != nil {
 		return execution{}, err
 	}
@@ -195,13 +248,7 @@ func (p *Platform) executeTrial(ctx context.Context, actor store.Member, item st
 			return execution{}, err
 		}
 	}
-	var skills []store.TrialSkill
-	if len(d.Skills) > 0 {
-		skills, err = store.TrialSkills(db, actor, item)
-		if err != nil {
-			return execution{}, err
-		}
-	}
+	skills := w.Skills(plan.Config.Skills)
 	actorID := strconv.FormatUint(actor.ID, 10)
 	writer, err := tracegorm.New(ctx, p.DB, tracegorm.Options{Service: trialService, Metadata: func(*gin.Context) tracegorm.Metadata {
 		return tracegorm.Metadata{BusinessType: businessType, BusinessID: actorID, RequestID: strconv.FormatUint(item.Revision, 10)}
@@ -214,7 +261,7 @@ func (p *Platform) executeTrial(ctx context.Context, actor store.Member, item st
 		defer cancel()
 		_ = writer.Close(ctx)
 	}()
-	tools, err := run.TrialTools(db, actor, d, p.Objects, p.mcpClient(), p.WorkflowTools)
+	tools, err := run.TrialTools(db, actor, d, p.Objects, p.mcpClient(), p.WorkflowTools, skills...)
 	if err != nil {
 		return execution{}, err
 	}
@@ -244,11 +291,44 @@ func (p *Platform) executeTrial(ctx context.Context, actor store.Member, item st
 	if err := sdk.BindContext(trial, ctx); err != nil {
 		return execution{}, err
 	}
-	result, runErr := rt.Run(trial, item.ResourceKey, input)
+	actions := actionGate{p: p, task: task, plan: plan, actor: actor}
+	if plan.Row.Channel != "execute" {
+		w.Authorize = actions.dispatch
+	}
+	captureWarning := ""
+	w.Observe = func(e run.NodeEvent) error {
+		if plan.Row.RunID == "" {
+			plan.Row.RunID = e.TraceRunID
+			if err := plan.freeze(p, taskMaterial{Input: raw}, true); err != nil || db.Table(snapshotTable).Create(&plan.Row).Error != nil {
+				captureWarning = "本次运行快照未保存"
+				return nil
+			}
+		}
+		if captureWarning != "" {
+			return nil
+		}
+		var err error
+		if task.ID == 0 {
+			err = p.capture(db, plan, e)
+		} else {
+			err = withLease(db, task, func(tx *gorm.DB) error { return p.capture(tx, plan, e) })
+			if errors.Is(err, store.Conflict) {
+				return err
+			}
+		}
+		if err != nil {
+			if plan.Row.Channel != "execute" {
+				return store.Invalid("节点入口或结果保存失败")
+			}
+			captureWarning = "节点入口未完整保存"
+		}
+		return nil
+	}
+	result, runErr := w.Execute(trial, rt, item.ResourceKey, input)
 	flush, cancelFlush := context.WithTimeout(context.Background(), 5*time.Second)
 	flushErr := writer.Close(flush)
 	cancelFlush()
-	reply := execution{Artifacts: sdk.Artifacts(trial), RunID: sdk.RunID(trial), Output: result, Revision: item.Revision}
+	reply := execution{Expected: plan.Config.Expected, TraceWarning: captureWarning, Simulated: actions.simulated.Load(), Artifacts: sdk.Artifacts(trial), RunID: sdk.RunID(trial), Output: result, Revision: item.Revision}
 	if flushErr != nil || writer.Stats().Rejected > 0 {
 		reply.TraceWarning = "执行过程未完整保存"
 	}
@@ -262,15 +342,23 @@ func (p *Platform) trialRows(c *gin.Context, item store.Detail) *gorm.DB {
 func (p *Platform) memberTrialRows(c *gin.Context) *gorm.DB {
 	actor := member(c).ID
 	legacy := p.db(c).Table("tblLubanTraceRun").
-		Select("id,run_id,agent_key,request_id,status,started_at,duration_ns,error_msg,NULL AS task_trace_ids,'' AS input_preview").
+		Select("id,run_id,agent_key,request_id,status,started_at,duration_ns,error_msg,NULL AS task_trace_ids,'' AS input_preview,'full' AS scope,'' AS node_uid,'' AS config_hash").
 		Where("service=? AND business_type=? AND business_id=? AND deleted=0", trialService, "agent_trial", strconv.FormatUint(actor, 10))
-	tasks := p.db(c).Table(taskTable+" t").Joins("JOIN tblLubanAgent a ON a.id=t.agent_id").
-		Select("t.id,t.run_id,a.agent_key,CAST(t.revision_no AS CHAR) AS request_id,t.status,t.created_at AS started_at,t.duration_ns,t.error_msg,COALESCE(t.trace_ids,JSON_ARRAY()) AS task_trace_ids,t.input_preview").
+	channel := "execute"
+	if c.Query("channel") == "debug" && strings.HasSuffix(c.FullPath(), "/agents/:id/runs") {
+		channel = "debug"
+		legacy = legacy.Where("1=0")
+	}
+	tasks := p.db(c).Table(taskTable+" t").Joins("JOIN tblLubanAgent a ON a.id=t.agent_id").Joins("LEFT JOIN tblLubanRunSnapshot snap ON snap.run_id=t.run_id").Where("t.channel=?", channel).
+		Select("t.id,t.run_id,a.agent_key,CAST(t.revision_no AS CHAR) AS request_id,t.status,t.created_at AS started_at,t.duration_ns,t.error_msg,COALESCE(t.trace_ids,JSON_ARRAY()) AS task_trace_ids,t.input_preview,COALESCE(snap.scope,'full') AS scope,COALESCE(snap.node_uid,'') AS node_uid,COALESCE(LOWER(HEX(snap.config_hash)),'') AS config_hash").
 		Where("t.member_id=?", actor)
 	return p.db(c).Table("(? UNION ALL ?) AS r", legacy, tasks)
 }
 
 type trialHistoryRow struct {
+	Scope        string          `json:"scope,omitempty"`
+	NodeUID      string          `json:"node_uid,omitempty"`
+	ConfigHash   string          `json:"config_hash,omitempty"`
 	TaskTraceIDs []byte          `gorm:"column:task_trace_ids" json:"-"`
 	AgentID      uint64          `json:"agent_id,omitempty"`
 	AgentName    string          `json:"agent_name,omitempty"`
@@ -285,10 +373,16 @@ type trialHistoryRow struct {
 }
 
 func (p *Platform) trialHistory(c *gin.Context) {
-	item, ok := p.trialAgent(c, 0)
+	id, ok := number(c, "id")
 	if !ok {
 		return
 	}
+	res, err := checkParent(p.db(c), member(c), id, 0)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	item := store.Detail{Resource: res}
 	const maxLimit = 30
 	limit := uint64(maxLimit)
 	if c.Query("limit") != "" {
@@ -313,7 +407,7 @@ func (p *Platform) trialHistory(c *gin.Context) {
 
 func loadTrialHistory(db, query *gorm.DB, extraColumns string, page, pageSize int) ([]trialHistoryRow, bool, error) {
 	rows := []trialHistoryRow{}
-	err := query.Select("r.run_id,r.request_id,r.status,r.started_at,r.duration_ns,r.task_trace_ids,r.input_preview,LEFT(r.error_msg,160) AS error_preview" + extraColumns).
+	err := query.Select("r.run_id,r.request_id,r.status,r.started_at,r.duration_ns,r.task_trace_ids,r.input_preview,r.scope,r.node_uid,r.config_hash,LEFT(r.error_msg,160) AS error_preview" + extraColumns).
 		Order("r.started_at DESC,r.id DESC,r.run_id DESC").Offset((page - 1) * pageSize).Limit(pageSize + 1).Find(&rows).Error
 	if err != nil {
 		return nil, false, err

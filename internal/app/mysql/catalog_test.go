@@ -79,7 +79,7 @@ func TestManagementRevisions(t *testing.T) {
 	sid := save("skills", other, 0, rule)
 	tool := Definition{Key: uuid.NewString(), Name: "文本计数", Description: "统计文本长度", Kind: "go", ImplRef: "count_text", AccessMode: "read", InputSchema: []byte("{}"), OutputSchema: []byte("{}")}
 	tid := save("tools", other, 0, tool)
-	agent := Definition{Key: uuid.NewString(), Name: "会议纪要", Model: testModel.Name, Prompt: "请核对", Skills: []SkillBinding{{sid, 1}}, Tools: []uint64{tid}}
+	agent := Definition{Key: uuid.NewString(), Name: "会议纪要", Model: testModel.Name, Prompt: "请核对", Skills: []SkillBinding{{ID: sid, Revision: 1}}, Tools: []uint64{tid}}
 	aid := save("agents", other, 0, agent)
 	if _, err := GetExecutionAgent(tx, other, aid); err == nil {
 		t.Fatal("a new Agent must not implicitly use its latest revision")
@@ -225,7 +225,7 @@ func TestManagementRevisions(t *testing.T) {
 	}
 	workflow := Definition{Key: uuid.NewString(), Name: "摘要", Mode: "workflow", ProjectKey: "example",
 		Flow: []FlowStep{{Name: "准备输入", Type: "function", Func: "PrepareInput"},
-			{Name: "生成报告", Type: "model", Model: testModel.Name, Prompt: "按规则整理", Skills: []SkillBinding{{sid, 1}}}}}
+			{Name: "生成报告", Type: "model", Model: testModel.Name, Prompt: "按规则整理", Skills: []SkillBinding{{ID: sid, Revision: 1}}}}}
 	fn, err := SaveWorkflowFunction(tx, other, 0, WorkflowFunction{
 		Name: "准备输入", FunctionKey: "PrepareInput", Signature: "RunInput → Request",
 	})

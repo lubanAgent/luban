@@ -40,6 +40,8 @@ function actionMenu(label,actions,summaryText) {
 }
 
 export function skillFiles({instructions='',attachments=[],path,editable=false,storage=false,readText,download,renderMarkdown,editPath}) {
+  const notify=()=>node.dispatchEvent(new Event('change',{bubbles:true}));
+  const snapshots=new WeakMap();
   const rootFile={path:ENTRY,value:instructions,changed:false};
   const files=[rootFile,...attachments.map(f=>({path:f.path,source:f.path,size:f.size,media:f.media_type||''}))];
   let active=files.find(file=>file.path===path)||rootFile;
@@ -134,10 +136,10 @@ export function skillFiles({instructions='',attachments=[],path,editable=false,s
         if(kind==='folder'){
           stagedFolders.add(path);target=path;reveal(path+'/file');closeAction();paintNav();
         }else if(kind==='rename'){
-          file.path=path;file.changed=true;openFile(file);
+          file.path=path;file.changed=true;openFile(file);notify();
         }else{
           if(files.length>=65)throw Error('每版最多 64 个附属文件');
-          const created={path,value:'',changed:true,modified:true};files.push(created);openFile(created);
+          const created={path,value:'',changed:true,modified:true};files.push(created);openFile(created);notify();
           pane.querySelector('textarea')?.focus();
         }
         error.textContent='';
@@ -224,7 +226,7 @@ export function skillFiles({instructions='',attachments=[],path,editable=false,s
           ['重命名 / 移动',()=>pathAction('rename',file)],
           ['替换文件',()=>replace.click()],['移除',()=>{
             files.splice(files.indexOf(file),1);opened.splice(opened.indexOf(file),1);
-            openFile(opened.at(-1)||rootFile);
+            openFile(opened.at(-1)||rootFile);notify();
           }]]));
       }
     }
@@ -258,10 +260,9 @@ export function skillFiles({instructions='',attachments=[],path,editable=false,s
     const editor=el('textarea',{'aria-label':'文件内容 '+file.path,spellcheck:false,
       placeholder:file===rootFile?'说明这个 Skill 的适用场景、操作步骤和需要读取的资料。':'在此编辑文件内容。'});
     editor.value=file.value;
-    const initial=file.value;
     editor.oninput=()=>{
       file.value=editor.value;
-      if(!file.modified && file.value!==initial){file.modified=true;file.changed=true;paintNav();}
+      if(!file.modified){file.modified=true;file.changed=true;paintNav();}
     };
     pane.append(editor);
   }
@@ -280,13 +281,13 @@ export function skillFiles({instructions='',attachments=[],path,editable=false,s
       });
       if(new Set(queue.map(x=>x.path)).size!==queue.length)throw Error('上传文件路径重复');
       for(const {path,blob} of queue){const file={path};replaceWith(file,blob);files.push(file);}
-      if(queue.length)openFile(files.at(-1));
+      if(queue.length){openFile(files.at(-1));notify();}
     }catch(e){error.textContent=e.message;}finally{upload.value='';}
   };
   replace.onchange=()=>{
     const blob=replace.files[0];replace.value='';if(!blob)return;
     if(blob.size>LIMIT){error.textContent='文件超过 1 MiB';return;}
-    replaceWith(active,blob);openFile(active);
+    replaceWith(active,blob);openFile(active);notify();
   };
   const add=editable&&storage?actionMenu('添加',[
     ['新建文件',()=>pathAction('file')],['新建目录',()=>pathAction('folder')],['上传文件',()=>upload.click()]
@@ -298,22 +299,48 @@ export function skillFiles({instructions='',attachments=[],path,editable=false,s
   paint();
   return {
     node,
+    pending:()=>pending,
     currentPath:()=>active.path,
     setInstructions(value){rootFile.value=value;rootFile.modified=true;rootFile.changed=true;rootFile.preview=false;openFile(rootFile);},
-    async read(){
-      if(pending)throw Error('请先确定或取消文件路径的修改');
-      if(!rootFile.value.trim()){rootFile.preview=false;openFile(rootFile);throw Error('请填写 SKILL.md 的使用说明');}
-      const output=[];
-      for(const file of files.filter(f=>f!==rootFile)){
-        if(file.modified || file.upload){
-          const blob=file.modified?new Blob([file.value],{type:'text/plain;charset=utf-8'}):file.upload;
-          if(blob.size>LIMIT)throw Error(file.path+' 超过 1 MiB');
-          output.push({path:file.path,content:await toBase64(blob)});
-        }else{
-          output.push(file.path===file.source?{path:file.path}:{path:file.path,source_path:file.source});
+    replaceFiles(entries){
+      files.length=opened.length=1;opened[0]=rootFile;
+      stagedFolders.clear();
+      for(const {path,blob} of entries){
+        check(path);const file={path};replaceWith(file,blob);files.push(file);
+      }
+      openFile(rootFile);notify();
+    },
+    committed(sent){
+      rootFile.changed=rootFile.modified=rootFile.value!==sent.instructions;
+      // A rename while saving must refer to the newly acknowledged path on the next PUT.
+      for(const {file,path,upload,value} of snapshots.get(sent.files)||[]){
+        if(!files.includes(file))continue;
+        file.source=path;
+        if(file.upload===upload&&file.value===value){
+          delete file.upload;
+          file.modified=false;
+          file.changed=file.path!==path;
         }
       }
-      return {instructions:rootFile.value,files:output};
+      paintNav();
+    },
+    async read(strict=false){
+      if(strict&&pending)throw Error('请先确定或取消文件路径的修改');
+      if(strict&&!rootFile.value.trim()){rootFile.preview=false;openFile(rootFile);throw Error('请填写 SKILL.md 的使用说明');}
+      const instructions=rootFile.value;
+      const entries=files.slice(1).map(file=>({file,...file}));
+      const output=[];
+      for(const {path,source,modified,upload,value} of entries){
+        if(modified||upload){
+          const blob=modified?new Blob([value],{type:'text/plain;charset=utf-8'}):upload;
+          if(blob.size>LIMIT)throw Error(path+' 超过 1 MiB');
+          output.push({path,content:await toBase64(blob)});
+        }else{
+          output.push(path===source?{path}:{path,source_path:source});
+        }
+      }
+      snapshots.set(output,entries);
+      return {instructions,files:output};
     }
   };
 }

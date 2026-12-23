@@ -6,6 +6,7 @@ import (
 )
 
 type FlowStep struct {
+	NodeUID         string         `json:"node_uid,omitempty"`
 	MCPConnections  []uint64       `json:"mcp_connections,omitempty"`
 	Name            string         `json:"name"`
 	Type            string         `json:"type"`
@@ -104,6 +105,9 @@ func (d *Definition) validateAgent() error {
 	if len(d.Flow) == 0 || len(d.Flow) > 64 {
 		return Invalid("请配置 1 至 64 个节点")
 	}
+	if err := ensureNodeIDs(d.Flow); err != nil {
+		return err
+	}
 	d.Mode = "workflow"
 	d.Skills, d.Tools, d.MCPConnections = nil, nil, nil
 	d.Prompt, d.Model, d.ReasoningEffort, d.MaxLoopCount = "", "", "", nil
@@ -155,7 +159,7 @@ func (d *Definition) validateAgent() error {
 			}
 		}
 		for _, b := range step.Skills {
-			if b.ID == 0 || b.Revision == 0 {
+			if b.ID == 0 || b.Revision == 0 || b.DraftID != "" {
 				return Invalid(at + "的 Skill 修订无效")
 			}
 			if n, exists := revisions[b.ID]; exists {

@@ -29,6 +29,12 @@ func (p *Platform) StartTaskWorker(ctx context.Context) func() {
 		tick := time.NewTicker(time.Hour)
 		defer tick.Stop()
 		for ctx.Err() == nil {
+			if err := p.purgeMaterials(p.DB.WithContext(ctx)); err != nil && ctx.Err() == nil {
+				logging.Error("materials.cleanup.failed")
+			}
+			if err := p.sweepSkillFiles(p.DB.WithContext(ctx)); err != nil && ctx.Err() == nil {
+				logging.Error("skill.cleanup.failed")
+			}
 			if err := runworkspace.Reap(p.WorkspaceRoot); err != nil {
 				logging.Error("workspace.cleanup.failed")
 			}
@@ -68,8 +74,7 @@ func (p *Platform) claimTask(ctx context.Context) (taskRun, string, error) {
 	var task taskRun
 	// An abandoned worker might have produced external effects. Mark the outcome
 	// unknown and let the operator inspect it before starting another task.
-	if err := db.Where("status='running' AND lease_until <= UTC_TIMESTAMP(6)").
-		Updates(map[string]any{"status": "interrupted", "error_msg": "执行进程已中断，部分操作结果可能未知", "lease_token": ""}).Error; err != nil {
+	if err := p.expireTasks(p.DB.WithContext(ctx)); err != nil {
 		return task, "", err
 	}
 	if err := db.Where("status=?", "queued").Order("id").Take(&task).Error; err != nil {
@@ -105,6 +110,10 @@ func (p *Platform) processTask(parent context.Context, task taskRun, token strin
 			case <-ctx.Done():
 				return
 			case <-updates.C:
+				if err := p.checkLease(ctx, task); err != nil {
+					cancel()
+					return
+				}
 				payload, version := progress.snapshot(saved)
 				if payload != nil {
 					if err := p.ownedTask(ctx, task.ID, token).Update("progress_json", []byte(payload)).Error; err == nil {
@@ -120,6 +129,7 @@ func (p *Platform) processTask(parent context.Context, task taskRun, token strin
 			}
 		}
 	}()
+	task.LeaseToken = token
 	reply, status, question, note := p.performTask(ctx, task, progress)
 	cancel()
 	<-done
@@ -153,9 +163,12 @@ func (p *Platform) processTask(parent context.Context, task taskRun, token strin
 	defer persistCancel()
 	saved := false
 	for attempt := 0; attempt < 3; attempt++ {
-		update := p.ownedTask(persist, task.ID, token).Updates(values)
-		if update.Error == nil {
-			saved = update.RowsAffected == 1
+		err := p.finishTask(persist, task, values, reply)
+		if err == nil {
+			saved = true
+			break
+		}
+		if errors.Is(err, store.Conflict) {
 			break
 		}
 		logging.Error("task.result.write.failed")
@@ -167,7 +180,7 @@ func (p *Platform) processTask(parent context.Context, task taskRun, token strin
 }
 
 func (p *Platform) ownedTask(ctx context.Context, id uint64, token string) *gorm.DB {
-	return p.DB.WithContext(ctx).Table(taskTable).Where("id=? AND status='running' AND lease_token=?", id, token)
+	return p.DB.WithContext(ctx).Table(taskTable).Where("id=? AND status='running' AND lease_token=? AND lease_until>UTC_TIMESTAMP(6)", id, token)
 }
 
 func (p *Platform) performTask(ctx context.Context, task taskRun, progress *progressTracker) (execution, string, string, string) {
@@ -176,17 +189,23 @@ func (p *Platform) performTask(ctx context.Context, task taskRun, progress *prog
 	if err := db.Table("tblLubanMember").Where("id=? AND enabled=1", task.MemberID).Take(&actor).Error; err != nil {
 		return execution{}, "error", "", "提交者已停用或不可用"
 	}
-	kind, _ := store.Kind("agents")
-	item, err := store.Get(db, kind, actor, task.AgentID, task.RevisionNo)
-	if err != nil {
-		return execution{}, "error", "", "任务绑定的智能体修订不可用"
+	if task.Channel == "skill" {
+		if e := db.Table(snapshotTable).Where("run_id=? AND member_id=? AND channel='skill'", task.RunID, task.MemberID).Select("skill_id").Scan(&task.SkillID).Error; e != nil || task.SkillID == 0 {
+			return execution{}, "error", "", "Skill 不可用"
+		}
 	}
+	item, plan, err := p.loadTaskConfig(db, actor, task)
+	if err != nil {
+		_, msg := store.Status(err)
+		return execution{}, "error", "", msg
+	}
+	allowClarify := item.Definition.TextLoop() && (plan == nil || plan.Row.Scope == "full" && plan.Row.BatchID == nil)
 	material, err := p.openTask(task)
 	if err != nil {
 		return execution{}, "error", "", "无法读取任务材料，请检查实例密钥"
 	}
 	raw := material.Input
-	if item.Definition.TextLoop() {
+	if allowClarify {
 		if len(material.Answers) < 8 {
 			item.Definition.Flow[0].Prompt += clarificationPrompt
 		}
@@ -200,7 +219,7 @@ func (p *Platform) performTask(ctx context.Context, task taskRun, progress *prog
 		}
 	}
 	progress.reset(item.Definition, len(task.traces())+1)
-	reply, err := p.executeTrial(ctx, actor, item, raw, taskBusinessType, progress)
+	reply, err := p.executeTrial(ctx, actor, item, raw, taskBusinessType, progress, plan, task)
 	if ctx.Err() != nil {
 		return reply, "interrupted", "", "执行已中断，部分操作结果可能未知"
 	}
@@ -214,7 +233,7 @@ func (p *Platform) performTask(ctx context.Context, task taskRun, progress *prog
 		_, msg := store.Status(err)
 		return reply, "error", "", msg
 	}
-	if item.Definition.TextLoop() && len(material.Answers) < 8 {
+	if allowClarify && len(material.Answers) < 8 {
 		if question := clarificationQuestion(reply.Output); question != "" {
 			return reply, "waiting", question, ""
 		}

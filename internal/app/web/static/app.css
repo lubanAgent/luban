@@ -444,3 +444,102 @@ button.delete-trigger:hover { border-color:#bdc8d8; background:#f6f8fb; color:#3
 .login-card h1 { font-size:24px }
 .login-card .primary { padding:12px }
 .foot button { margin-left:12px; padding:4px 8px; font-size:13px }
+
+/* Development workspace */
+.shell:has(.dev-workspace) { grid-template-columns:minmax(156px,13vw) minmax(0,1fr);background:#f8f9fc }
+.shell:has(.dev-workspace)>aside { background:#fff;border-right:1px solid #e1e6ee;padding-inline:10px }
+.content:has(.dev-workspace) { padding:24px clamp(14px,2.2vw,36px) 60px }
+.draft-link { display:block; width:max-content; margin-top:6px; background:#edf2ff; border-radius:6px; padding:4px 7px; font-size:12px }
+.draft-heading { margin-bottom:20px }
+.draft-heading>.toolbar { margin-top:12px }
+.draft-heading h1 { font-size:24px;overflow-wrap:anywhere;letter-spacing:-.02em }
+.draft-heading>a { font-size:14px }
+.draft-actions { margin:0;gap:12px }
+.draft-status { color:#52657d;font-size:13px }
+.dev-workspace { max-width:1600px;margin:auto }
+.dev-columns { display:grid;grid-template-columns:minmax(0,1fr) clamp(360px,31vw,520px);gap:16px;align-items:start }
+.dev-workspace .agent-editor { margin:0;min-width:0 }
+.dev-workspace .agent-flow { margin-top:12px }
+.dev-workspace .agent-flow h2 { margin:0;font-size:16px }
+.dev-workspace .agent-flow>.toolbar button { font-size:13px }
+.dev-workspace .flow-layout { grid-template-columns:clamp(148px,15vw,230px) minmax(0,1fr);background:white }
+.dev-workspace .flow-layout .outline { background:#fcfdff }
+.dev-workspace .step-link { margin-block:2px;padding-block:10px }
+.dev-workspace .step-state:not(:empty) { margin-left:5px;color:#246749 }
+.dev-workspace .agent-setup { border:1px solid #dfe5ef;background:white;border-radius:10px;overflow:hidden }
+.dev-workspace summary,.dev-dialog summary { cursor:pointer;color:#40537b }
+.dev-workspace .agent-setup>summary { padding:12px 16px;font-size:14px;font-weight:600 }
+.dev-workspace .agent-setup>.agent-editor-card { margin:0;border:0;border-radius:0;border-top:1px solid #eef1f6 }
+.dev-workspace .binding-picker { grid-template-columns:minmax(0,1fr);gap:10px }
+.dev-workspace .binding-picker .choice { flex-wrap:wrap;gap:8px;overflow-wrap:anywhere }
+.dev-workspace .binding-picker .choice label { margin-right:auto;display:flex;align-items:center;gap:6px }
+.dev-workspace .binding-picker select { max-width:110px;font-size:13px;padding:6px }
+.dev-workspace .prompt-editor .field textarea { min-height:175px }
+.dev-workspace .dev-tabs { display:none }
+.skill-editor-nav { flex-wrap:wrap }
+.skill-editor-nav .actions { margin:0 0 5px }
+.dev-debug { position:sticky;top:10px;max-height:calc(100vh - 22px);overflow:auto;background:white;border:1px solid #dfe5ef;border-radius:12px;padding:18px;min-width:0;overflow-wrap:anywhere }
+.dev-debug h2 { margin:0;font-size:17px }
+.dev-debug header { margin-bottom:12px }
+.dev-debug .actions { margin:8px 0;gap:8px }
+.dev-debug .field,.dev-dialog .field { margin:12px 0 }
+.dev-debug>select { width:100%;background:#f6f8fd;color:#243f84;font-weight:600 }
+.dev-debug .run-debug { width:100%;min-height:42px;margin-top:6px }
+.debug-source { margin-top:14px }
+.dev-input .field { margin:8px 0 }
+.dev-input textarea { font-size:14px }
+.debug-mocks { margin-top:12px;font-size:13px }
+.dev-plan { margin:12px 0 6px;color:#415887;background:#f1f5fd;border-radius:7px;padding:9px;line-height:1.6 }
+.dev-plan:empty,.dev-stale:empty { display:none }
+.dev-stale,.debug-override { font-size:13px;color:#92590b;background:#fff7e6;border-radius:7px;padding:8px;margin:10px 0 }
+.dev-debug .agent-heading-meta { gap:4px }
+.dev-debug .agent-detail-card { padding-inline:0;border:none }
+.dev-debug .trial-run-id { white-space:normal;word-break:break-all }
+.dev-debug .agent-facts { grid-template-columns:repeat(2,minmax(0,1fr));padding:10px;gap:8px }
+.dev-debug .debug-task { margin-top:14px;min-width:0 }
+.dev-debug .debug-task .task-facts { margin:8px 0 }
+.dev-debug .trial-token-usage { flex-wrap:wrap }
+.wide-debug .dev-columns { grid-template-columns:minmax(0,1fr) }
+.wide-debug .agent-editor { display:none }
+.wide-debug .dev-debug { position:static;max-height:none;max-width:1140px;width:100%;margin:auto }
+.dev-dialog { width:min(92vw,720px);padding:24px;color:inherit;border:1px solid #d7dfeb;border-radius:16px;box-shadow:0 28px 80px #172c562c;overflow-wrap:anywhere;max-height:90vh }
+.dev-dialog::backdrop { background:#14243959 }
+.dev-dialog h2,.dev-dialog h3 { margin:0 }
+.dev-dialog>header { margin-bottom:16px }
+.dev-dialog>.actions:last-child { justify-content:flex-end;margin:18px 0 0 }
+.dev-dialog.skill-drawer { width:min(95vw,930px);height:100vh;max-height:100vh;max-width:100vw;margin:0 0 0 auto;border-radius:16px 0 0 16px }
+.dev-dialog.skill-drawer>.primary { position:sticky;bottom:0;float:right;margin:16px 0 0 }
+.dev-diff { overflow-wrap:anywhere }
+.dev-diff>div { margin-top:16px;font-size:14px }
+.compare-grid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px }
+.compare-grid>div { background:#f3f5f9;border-radius:9px;min-width:0;padding:12px }
+.compare-grid>div:only-child { grid-column:1/-1 }
+.compare-grid>div:last-child { background:#ecf7f3 }
+.compare-grid .pre { padding:0;background:none;font-size:14px;margin:6px 0 0;max-height:360px;overflow:auto;word-break:break-word }
+.compare-grid small { display:block;overflow-wrap:anywhere }
+.case-library>.trial-action { display:block;max-width:100%;text-align:left;overflow-wrap:anywhere }
+.case-library h3 { margin:18px 0 6px;font-size:16px }
+.run-picker { margin-top:10px }
+.run-picker input { flex:1;min-width:190px }
+@media (max-width:1160px) {
+  .shell:has(.dev-workspace) { grid-template-columns:minmax(0,1fr) }
+  .shell:has(.dev-workspace)>aside { padding:8px 12px;border:0;border-bottom:1px solid #e1e6ee;flex-flow:row wrap;align-items:center;gap:6px }
+  .shell:has(.dev-workspace) :is(.brand,.foot) { margin:0;padding:0;font-size:15px }
+  .shell:has(.dev-workspace) .foot { display:flex;margin-left:auto }
+  .shell:has(.dev-workspace) .nav { padding:7px 9px;font-size:14px }
+}
+@media (max-width:910px) {
+  .dev-workspace .dev-tabs { display:flex;margin-top:12px }
+  .dev-workspace .dev-tabs button { flex:1 }
+  .dev-columns,.dev-workspace .flow-layout { grid-template-columns:minmax(0,1fr) }
+  .dev-workspace .dev-debug { position:static;max-height:none }
+  .dev-workspace[data-tab="调试"] .agent-editor,.dev-workspace:not([data-tab="调试"]) .dev-debug,
+  .dev-workspace[data-tab="流程"] :is(.node-editor,.agent-setup),.dev-workspace[data-tab="配置"] .outline,
+  .dev-workspace .dev-debug>header .actions button:last-child { display:none }
+  .dev-workspace .outline { border-right:0 }
+  .dev-workspace .step-list { max-height:60vh }
+  .dev-workspace .draft-actions { gap:7px;font-size:14px }
+  .dev-workspace .basic-fields { grid-template-columns:minmax(0,1fr) }
+  .dev-dialog { padding:16px }
+  .compare-grid { grid-template-columns:minmax(0,1fr) }
+}

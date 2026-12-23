@@ -16,7 +16,8 @@ const (
 )
 
 var legacyChecksums = map[int]string{
-	2: firstReviewChecksum, 3: secondReviewChecksum,
+	17: "e4c8d9b0b7d39fbe49b747d2b86765c7e65e31f4a707c459bca5b661d1ca793e",
+	2:  firstReviewChecksum, 3: secondReviewChecksum,
 	1:  "02aa2cad82bd04bd5ca36fec8e3ea805bfe211076cd99d30019a4d9ad4baaf1e",
 	4:  "02aa2cad82bd04bd5ca36fec8e3ea805bfe211076cd99d30019a4d9ad4baaf1e",
 	5:  "660adc4d8230c31d51b7797797290826e18c92f994fe74fc5cb8d25e5811b7b2",

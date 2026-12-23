@@ -9,6 +9,12 @@ func DeleteSkill(db *gorm.DB, actor Member, id uint64) error {
 		if _, err := editable(tx, skills, actor, id); err != nil {
 			return err
 		}
+		if err := protectDraft(tx, "skill", id, ""); err != nil {
+			return err
+		}
+		if err := removeDraft(tx, skills, id); err != nil {
+			return err
+		}
 		var refs struct {
 			Total    int64
 			Blocking int64

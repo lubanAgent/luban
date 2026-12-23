@@ -55,7 +55,7 @@ func Build(d store.Definition, models []store.Model, key string, documents []sto
 	}
 	skills := make([]sdk.Skill, 0, len(documents))
 	for _, doc := range documents {
-		bound[store.SkillBinding{ID: doc.SkillID, Revision: doc.Revision}] = doc
+		bound[skillBinding(doc)] = doc
 		description := strings.TrimSpace(doc.Description)
 		if description == "" {
 			description = doc.Name
@@ -162,12 +162,21 @@ func Build(d store.Definition, models []store.Model, key string, documents []sto
 	if err != nil {
 		return nil, err
 	}
-	for i, t := range tools.runnable {
+	runnable := slices.Clone(tools.runnable)
+	for i, t := range runnable {
 		if t.Name() == skillfile.Name {
-			tools.runnable[i] = scopedReader{t, allowed}
+			runnable[i] = scopedReader{t, allowed}
+			continue
+		}
+		if !tools.readOnly[t.Name()] {
+			kind := "tool"
+			if _, ok := t.(remoteTool); ok {
+				kind = "mcp"
+			}
+			runnable[i] = guardedTool{t, kind}
 		}
 	}
-	if err = rt.Register(fn, tools.runnable, skills); err != nil {
+	if err = rt.Register(fn, runnable, skills); err != nil {
 		return nil, err
 	}
 	return rt, rt.Validate()
@@ -210,6 +219,9 @@ type scopedReader struct {
 func (t scopedReader) Invoke(c *gin.Context, in any) (any, error) {
 	scope, ok := sdk.CurrentAgent(c)
 	req, valid := in.(skillfile.Request)
+	if w := currentWindow(c); w != nil {
+		scope.FlowIndex -= w.offset
+	}
 	if !ok || !valid || scope.IsSubAgent || !t.allowed[scope.FlowIndex][req.Skill] {
 		return nil, store.Forbidden
 	}

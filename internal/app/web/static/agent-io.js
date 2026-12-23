@@ -56,6 +56,7 @@ export function agentInput(initial){
     el('div',{class:'input-heading'},el('h2',{},'任务输入'),controls),content);
   let text;
   function select(value){
+    if(text!==undefined&&value!==text)node.dispatchEvent(new Event('change',{bubbles:true}));
     text=value;
     plain.setAttribute('aria-pressed',String(text));
     fields.setAttribute('aria-pressed',String(!text));

@@ -1,9 +1,10 @@
+import {draftSession} from './draft.js';
+import {readSkillZip} from './skill-zip.js';
 import {area,button,el,field,link,notice,text} from './controls.js';
-import {skillFiles,skillFilePath} from './skill-files.js';
+import {skillFiles} from './skill-files.js';
 
-export function skillEditor({item,path,section,storage,readText,renderMarkdown,importMarkdown,save}) {
+export function skillEditor({item,path,section,storage,api,renderMarkdown,importMarkdown,embedded=false,onSave,onPublish,onDiscard,onTry,refresh}) {
   const d=item?.definition||{};
-  const base=item?'skills/'+item.id:'skills';
   const name=text(d.name,true);
   name.placeholder='例如：会议纪要整理';
   const description=area(d.description,3);
@@ -14,9 +15,10 @@ export function skillEditor({item,path,section,storage,readText,renderMarkdown,i
   const information=el('section',{class:'skill-editor-info agent-detail-card'},
     field('名称',name),field('适用场景（可选）',description),field('唯一标识',key));
 
+  let session;
   const workspace=skillFiles({instructions:d.instructions,attachments:item?.attachments,path,
-    editable:true,storage,readText,renderMarkdown});
-  const picker=el('input',{type:'file',accept:'.md,text/markdown',hidden:true,'aria-label':'选择 SKILL.md'});
+    editable:true,storage,readText:async file=>(await api('/skills/'+(session?.item()?.id??item.id)+'/draft/file?format=text&path='+encodeURIComponent(file))).text,renderMarkdown});
+  const picker=el('input',{type:'file',accept:'.md,.zip,text/markdown,application/zip',hidden:true,'aria-label':'选择 SKILL.md'});
   const importError=notice(), preview=el('div',{class:'import-review',hidden:true});
   const files=el('section',{class:'skill-editor-files'},picker,importError,preview,workspace.node);
   const tabs=el('div',{class:'skill-editor-tabs',role:'group','aria-label':'Skill 编辑分区'});
@@ -31,21 +33,26 @@ export function skillEditor({item,path,section,storage,readText,renderMarkdown,i
   show(section==='info'?'info':'files');
   for(const input of [name,key])input.addEventListener('invalid',()=>show('info'));
 
-  const chooseMarkdown=button('导入 SKILL.md',()=>{show('files');picker.click();},'skill-import-button');
+  const chooseMarkdown=button('导入 SKILL.md / ZIP',()=>{show('files');picker.click();},'skill-import-button');
   picker.onchange=async()=>{
     const file=picker.files[0];if(!file)return;
     preview.hidden=true;importError.textContent='';
     try{
-      if(file.size>1024*1024)throw Error('文件超过 1 MiB');
-      const draft=await importMarkdown(await file.text());
+      const zipped=/\.zip$/i.test(file.name);
+      if(!zipped&&file.size>1024*1024)throw Error('文件超过 1 MiB');
+      const archive=zipped?await readSkillZip(file):null;
+      if(archive?.entries.length&&!storage)throw Error('导入附件前请先配置私有存储');
+      const draft=await importMarkdown(archive?archive.markdown:await file.text());
       const apply=button('应用到草稿',()=>{
         if(draft.name)name.value=draft.name;
         if(draft.description)description.value=draft.description;
-        if(!item&&key.value===key.defaultValue&&/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(draft.name))key.value=draft.name;
+        if(!session.item()&&key.value===key.defaultValue&&/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}$/.test(draft.name))key.value=draft.name;
         if(name.value)heading.textContent=name.value;
-        workspace.setInstructions(draft.instructions);preview.hidden=true;
+        workspace.setInstructions(draft.instructions);
+        if(archive)workspace.replaceFiles(archive.entries);
+        session.changed();preview.hidden=true;
       });
-      preview.replaceChildren(el('p',{},(draft.name||file.name)+' · '+draft.instructions.length+' 字符'),
+      preview.replaceChildren(archive?el('p',{},'应用后将替换全部附件，共 '+archive.entries.length+' 个。'+archive.entries.map(e=>e.path).join('、')):'',el('p',{},(draft.name||file.name)+' · '+draft.instructions.length+' 字符'),
         el('small',{},draft.extra_metadata?'会带入名称、适用场景和正文。其他元数据将跳过。':'会带入文件里的名称、适用场景和正文。'),
         el('div',{class:'actions'},apply,button('取消导入',()=>{preview.hidden=true;})));
       preview.hidden=false;
@@ -53,21 +60,24 @@ export function skillEditor({item,path,section,storage,readText,renderMarkdown,i
   };
   name.addEventListener('input',()=>{heading.textContent=name.value.trim()||item?.name||'新建 Skill';});
 
-  const error=notice();
-  const submit=el('button',{class:'primary'},item?'保存新修订':'创建 Skill');
-  const cancel=link('取消',skillFilePath(base,path),'agent-button');
-  const form=el('form',{class:'workspace skill-editor'},
-    el('header',{class:'agent-detail-heading'},link('‹ Skill 管理','skills'),
-      el('div',{class:'toolbar agent-heading-row'},heading,el('div',{class:'actions agent-heading-actions'},cancel,submit)),
-      item?el('p',{class:'skill-edit-version muted'},'编辑 v'+item.revision):null),
-    el('div',{class:'skill-editor-nav'},tabs,chooseMarkdown),error,information,files);
-  form.onsubmit=async event=>{
-    event.preventDefault();submit.disabled=true;error.textContent='';
-    try{
+  const form=el('form',{class:'workspace skill-editor',novalidate:true});
+  session=draftSession({api,kind:'skills',item,form,embedded,refresh,
+    read:async()=>({name:name.value,description:description.value,key:key.value,...await workspace.read()}),
+    validate:()=>{
       if(!name.value.trim()){show('info');name.focus();throw Error('请填写 Skill 名称');}
-      const values=await workspace.read().catch(err=>{show('files');throw err;});
-      await save({base:item?.revision||0,name:name.value,description:description.value,key:key.value,...values},workspace.currentPath());
-    }catch(err){error.textContent=err.message;}finally{submit.disabled=false;}
-  };
-  return form;
+      if(workspace.pending?.())throw Error('请先完成文件操作');
+    },
+    afterSave(next,sent,creating){
+      key.readOnly=true;
+      workspace.committed(sent);
+      onSave?.(next,sent,creating);
+    },
+    afterPublish:result=>onPublish(result,workspace.currentPath()),afterDiscard:onDiscard});
+  const actions=el('div',{class:'toolbar agent-heading-row'},heading,session.common);
+  const tryButton=onTry?button('试用 Skill',async()=>{
+    try{await onTry(await session.flush());}catch(err){session.error.textContent=err.message;}
+  }):null;
+  form.append(el('header',{class:'agent-detail-heading'},embedded?null:link('‹ Skill 管理','skills'),actions),
+    el('div',{class:'skill-editor-nav'},tabs,el('div',{class:'actions'},tryButton,chooseMarkdown)),session.error,information,files);
+  return {form,session};
 }

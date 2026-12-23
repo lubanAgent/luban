@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS tblLubanAgent (
   created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '创建时间，UTC，微秒精度',
   updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '最后修改时间，UTC，微秒精度',
   is_deleted TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '智能体删除标记：0未删除，1已删除',
+  execution_epoch BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '执行指针每次切换自增，防止切出又切回导致旧确认有效',
   PRIMARY KEY (id),
   UNIQUE KEY uk_agent_key (agent_key),
   KEY idx_agent_owner_updated (owner_id, updated_at)
@@ -47,9 +48,15 @@ CREATE TABLE IF NOT EXISTS tblLubanAgentRevision (
   agent_config JSON NULL DEFAULT NULL COMMENT '本版 Agent 配置，包括提示词和可选模型别名',
   created_by BIGINT UNSIGNED NOT NULL COMMENT '创建该修订的成员 ID',
   created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '创建时间，UTC，微秒精度',
+  change_note VARCHAR(512) NOT NULL DEFAULT '',
+  base_revision_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  content_hash BINARY(32) NULL,
+  source_draft_id CHAR(36) NULL COMMENT '生成本修订的草稿 UUID',
+  save_hash BINARY(32) NULL COMMENT '规范化提交请求摘要',
   PRIMARY KEY (id),
   UNIQUE KEY uk_agent_revision_no (agent_id, revision_no),
-  UNIQUE KEY uk_agent_revision_id (agent_id, id)
+  UNIQUE KEY uk_agent_revision_id (agent_id, id),
+  UNIQUE KEY uk_agent_source_draft (source_draft_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='Agent 不可变配置修订';
 
 CREATE TABLE IF NOT EXISTS tblLubanSkill (
@@ -75,9 +82,15 @@ CREATE TABLE IF NOT EXISTS tblLubanSkillRevision (
   instructions MEDIUMTEXT NULL DEFAULT NULL COMMENT '该修订保存的完整规则正文',
   created_by BIGINT UNSIGNED NOT NULL COMMENT '创建该修订的成员 ID',
   created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '创建时间，UTC，微秒精度',
+  change_note VARCHAR(512) NOT NULL DEFAULT '',
+  base_revision_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  content_hash BINARY(32) NULL,
+  source_draft_id CHAR(36) NULL COMMENT '生成本修订的草稿 UUID',
+  save_hash BINARY(32) NULL COMMENT '规范化提交请求摘要',
   PRIMARY KEY (id),
   UNIQUE KEY uk_skill_revision_no (skill_id, revision_no),
-  UNIQUE KEY uk_skill_revision_id (skill_id, id)
+  UNIQUE KEY uk_skill_revision_id (skill_id, id),
+  UNIQUE KEY uk_skill_source_draft (source_draft_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='Skill 不可变正文修订';
 
 CREATE TABLE IF NOT EXISTS tblLubanTool (
@@ -194,11 +207,14 @@ CREATE TABLE IF NOT EXISTS tblLubanTaskRun (
   created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) COMMENT '提交时间',
   updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) COMMENT '更新时间',
   progress_json JSON NULL COMMENT '最近一次执行的步骤进度和动作摘要',
+  channel VARCHAR(12) NOT NULL DEFAULT 'execute',
+  has_snapshot TINYINT UNSIGNED NOT NULL DEFAULT 0,
   PRIMARY KEY (id),
   UNIQUE KEY uk_task_run_id (run_id),
   KEY idx_task_claim (status, id),
   KEY idx_task_expiry (status, lease_until),
-  KEY idx_task_member (member_id, created_at, id)
+  KEY idx_task_member (member_id, created_at, id),
+  KEY idx_task_channel (agent_id,member_id,channel,created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='异步执行与等待补充的托管任务';
 
 CREATE TABLE IF NOT EXISTS tblLubanAgentRevisionMCP (
@@ -207,6 +223,88 @@ CREATE TABLE IF NOT EXISTS tblLubanAgentRevisionMCP (
   PRIMARY KEY (agent_revision_id, connection_id),
   KEY idx_agent_revision_mcp_connection (connection_id, agent_revision_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='智能体修订与 MCP 连接的绑定';
+
+CREATE TABLE IF NOT EXISTS tblLubanWorkspaceDraft (
+  resource_kind VARCHAR(8) NOT NULL COMMENT 'agent 或 skill',
+  resource_id BIGINT UNSIGNED NOT NULL,
+  draft_id CHAR(36) NOT NULL COMMENT '每次新建草稿分配新 UUID',
+  base_revision_id BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '本资源修订主键，新建为 0',
+  base_head_no INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '开始编辑时最新修订号',
+  lock_version BIGINT UNSIGNED NOT NULL DEFAULT 1,
+  name VARCHAR(160) NOT NULL DEFAULT '',
+  body JSON NOT NULL COMMENT '版本化编辑内容，不含明文凭证与附件字节',
+  secret_cipher MEDIUMBLOB NULL COMMENT '仅存需要随草稿维护的密文',
+  content_hash BINARY(32) NOT NULL,
+  created_by BIGINT UNSIGNED NOT NULL,
+  updated_by BIGINT UNSIGNED NOT NULL,
+  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  PRIMARY KEY (resource_kind,resource_id),
+  UNIQUE KEY uk_draft_id (draft_id),
+  KEY idx_draft_recent (updated_by,updated_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE IF NOT EXISTS tblLubanRunSnapshot (
+  run_id VARCHAR(64) NOT NULL COMMENT '逻辑任务或同步运行 ID',
+  agent_id BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  skill_id BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '仅独立 Skill 试用时使用',
+  member_id BIGINT UNSIGNED NOT NULL,
+  channel VARCHAR(12) NOT NULL COMMENT 'execute/debug/skill',
+  config_source VARCHAR(12) NOT NULL COMMENT 'revision/draft/snapshot',
+  revision_id BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '正式版本主键，草稿时为基线',
+  draft_id CHAR(36) NOT NULL DEFAULT '',
+  draft_version BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  scope VARCHAR(12) NOT NULL COMMENT 'full/single/suffix/prefix',
+  node_uid CHAR(36) NOT NULL DEFAULT '',
+  config_hash BINARY(32) NOT NULL,
+  input_hash BINARY(32) NOT NULL,
+  source_run_id VARCHAR(64) NOT NULL DEFAULT '',
+  source_trace_id VARCHAR(64) NOT NULL DEFAULT '',
+  source_node_uid CHAR(36) NOT NULL DEFAULT '',
+  case_id CHAR(36) NOT NULL DEFAULT '',
+  case_version INT UNSIGNED NOT NULL DEFAULT 0,
+  batch_id CHAR(36) NULL,
+  request_id CHAR(36) NULL COMMENT '调试提交必填，每条用例单独派生',
+  request_hash BINARY(32) NOT NULL,
+  manifest JSON NOT NULL COMMENT '格式版、起止节点、依赖摘要、文件引用、输入来源和对照信息',
+  config_cipher MEDIUMBLOB NULL COMMENT '完整运行配置密文，过期清空',
+  input_cipher MEDIUMBLOB NULL COMMENT '同步运行原始材料，异步复用 TaskRun',
+  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  expires_at DATETIME(6) NOT NULL,
+  PRIMARY KEY (run_id),
+  UNIQUE KEY uk_snapshot_request (member_id,request_id),
+  KEY idx_snapshot_recent (agent_id,member_id,channel,created_at),
+  KEY idx_snapshot_batch (member_id,batch_id,created_at),
+  KEY idx_snapshot_expiry (expires_at,run_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE IF NOT EXISTS tblLubanNodeCheckpoint (
+  trace_run_id VARCHAR(64) NOT NULL COMMENT '当次 SDK 尝试 ID',
+  node_uid CHAR(36) NOT NULL,
+  visit_no INT UNSIGNED NOT NULL DEFAULT 1 COMMENT '可见节点访问序号，模型内部循环不递增',
+  run_id VARCHAR(64) NOT NULL,
+  agent_id BIGINT UNSIGNED NOT NULL,
+  member_id BIGINT UNSIGNED NOT NULL,
+  step_no INT UNSIGNED NOT NULL,
+  span_id VARCHAR(64) NOT NULL DEFAULT '',
+  node_state VARCHAR(16) NOT NULL COMMENT 'entered/success/error/skipped/stopped/interrupted/prepared',
+  replay_state VARCHAR(16) NOT NULL COMMENT 'ready/missing/unsupported/expired',
+  reason_code VARCHAR(48) NOT NULL DEFAULT '',
+  codec_version INT UNSIGNED NOT NULL,
+  contract_hash BINARY(32) NOT NULL,
+  upstream_hash BINARY(32) NOT NULL,
+  input_hash BINARY(32) NULL,
+  payload_cipher MEDIUMBLOB NULL COMMENT '入口、声明的上下文和私有文件引用',
+  output_cipher MEDIUMBLOB NULL COMMENT '确需保留的完整比较结果',
+  output_hash BINARY(32) NULL,
+  meta JSON NULL COMMENT '脱敏的类型、大小、模拟标志及耗时等',
+  created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+  expires_at DATETIME(6) NOT NULL,
+  PRIMARY KEY (trace_run_id,node_uid,visit_no),
+  KEY idx_checkpoint_run (run_id,trace_run_id,step_no),
+  KEY idx_checkpoint_recent (agent_id,member_id,node_uid,contract_hash,replay_state,created_at),
+  KEY idx_checkpoint_expiry (expires_at,trace_run_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
 
 CREATE TABLE IF NOT EXISTS tblLubanTrialCase (
   id CHAR(36) NOT NULL DEFAULT '' COMMENT '用例 UUID',
@@ -217,9 +315,14 @@ CREATE TABLE IF NOT EXISTS tblLubanTrialCase (
   material MEDIUMBLOB NULL COMMENT '加密的上下文与输入',
   created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+  node_uid CHAR(36) NOT NULL DEFAULT '',
+  contract_hash BINARY(32) NULL,
+  owner_id BIGINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '0 代表原资源可见范围，正值仅本人',
+  source_run_id VARCHAR(64) NOT NULL DEFAULT '',
   PRIMARY KEY (id),
-  UNIQUE KEY uk_agent_case_name (agent_id, name),
-  KEY idx_agent_case_order (agent_id, created_at)
+  KEY idx_agent_case_order (agent_id, created_at),
+  UNIQUE KEY uk_case_scope_name (agent_id,owner_id,node_uid,name),
+  KEY idx_case_scope (agent_id,owner_id,node_uid,created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin COMMENT='智能体调试预设用例';
 
 -- Trace

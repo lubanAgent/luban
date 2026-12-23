@@ -71,7 +71,7 @@ const stopPermissionGinKey = "__luban_stop_permission_v1"
 // the first flow node; later nodes receive the preceding node's business
 // output.
 func (rt *Runtime) Run(ctx *gin.Context, appKey string, input any) (result any, resultErr error) {
-	return rt.runFrom(ctx, appKey, "", false, input)
+	return rt.runFrom(ctx, appKey, "", false, input, RunOptions{})
 }
 
 // RunFrom executes the Agent identified by appKey beginning at the registered
@@ -85,10 +85,10 @@ func (rt *Runtime) Run(ctx *gin.Context, appKey string, input any) (result any, 
 // caller supplies that node's input; RunFrom does not restore or retain any
 // state from an earlier Run.
 func (rt *Runtime) RunFrom(ctx *gin.Context, appKey, startFunc string, input any) (result any, resultErr error) {
-	return rt.runFrom(ctx, appKey, startFunc, true, input)
+	return rt.runFrom(ctx, appKey, startFunc, true, input, RunOptions{})
 }
 
-func (rt *Runtime) runFrom(ctx *gin.Context, appKey, startFunc string, requireStartFunc bool, input any) (result any, resultErr error) {
+func (rt *Runtime) runFrom(ctx *gin.Context, appKey, startFunc string, requireStartFunc bool, input any, opts RunOptions) (result any, resultErr error) {
 	var data *runData
 	if ctx != nil {
 		clearGinKey(ctx, artifactsGinKey)
@@ -225,6 +225,12 @@ func (rt *Runtime) runFrom(ctx *gin.Context, appKey, startFunc string, requireSt
 		}
 	}
 
+	if opts.Initialize != nil {
+		if err := opts.Initialize(ctx); err != nil {
+			return nil, err
+		}
+	}
+
 	state := &runState{}
 	state.active.Store(true)
 	defer state.active.Store(false)
@@ -236,7 +242,7 @@ func (rt *Runtime) runFrom(ctx *gin.Context, appKey, startFunc string, requireSt
 	steps := make([]internaleino.Step, 0, len(snapshot.config.Flow)-startIndex)
 	for index := startIndex; index < len(snapshot.config.Flow); index++ {
 		node := snapshot.config.Flow[index]
-		index, node := index, node
+		index, node := index+opts.FlowOffset, node
 		steps = append(steps, func(current context.Context, incoming nodeValue) (returned nodeValue, returnedErr error) {
 			activeNode = fmt.Sprintf("flow[%d]", index)
 			kind, name := "function", node.Func
@@ -271,12 +277,51 @@ func (rt *Runtime) runFrom(ctx *gin.Context, appKey, startFunc string, requireSt
 				return nodeValue{}, err
 			}
 
+			if opts.Observe != nil {
+				entry := incoming
+				if node.Func != "" && !rt.functionsFor(appKey)[node.Func].HasInput {
+					entry = nodeValue{}
+				}
+				if err := opts.report(ginCtx, index, span.ID(), "entered", entry); err != nil {
+					return nodeValue{}, err
+				}
+				defer func() {
+					if recover() != nil {
+						// Eino would otherwise turn this into a node panic with a
+						// stack trace while the boundary observer reports success.
+						returnedErr = fmt.Errorf("luban: flow[%d] node callback panicked", index)
+					}
+					status, v := "success", returned
+					if state.stopped.Load() && errors.Is(returnedErr, errStopCurrentFlow) {
+						status, v = "stopped", state.stopNode
+					} else if returnedErr != nil {
+						status = "error"
+					} else if skipped {
+						status = "skipped"
+					}
+					if err := opts.report(ginCtx, index, span.ID(), status, v); err != nil && (returnedErr == nil || status == "stopped") {
+						returnedErr = err
+					}
+				}()
+			}
+
 			var output nodeValue
 			var callbackErr error
 			nodeName := node.Func
 			if node.Func == "" {
 				nodeName = node.ModelName
 				output, callbackErr = rt.runAgentNode(current, ginCtx, appKey, index, node, incoming)
+			} else if opts.Function != nil {
+				fn := rt.functionsFor(appKey)[node.Func]
+				arg := incoming.Value
+				if !fn.HasInput {
+					arg = nil
+				}
+				output.HasValue = fn.HasOutput
+				output.Value, callbackErr = opts.Function(ginCtx, index, node.Func, arg, fn.OutputType, func() (any, error) {
+					v, e := rt.callFlowFunction(state, appKey, index, node.Func, ginCtx, incoming)
+					return v.Value, e
+				})
 			} else {
 				output, callbackErr = rt.callFlowFunction(state, appKey, index, node.Func, ginCtx, incoming)
 			}
@@ -329,7 +374,7 @@ func (rt *Runtime) runFrom(ctx *gin.Context, appKey, startFunc string, requireSt
 	if runErr != nil {
 		return nil, fmt.Errorf("luban: appKey %q: %w", appKey, runErr)
 	}
-	if workspace != nil {
+	if workspace != nil && !opts.SkipArtifacts {
 		refs, err := deliverArtifacts(stdCtx, workspace, RunID(ctx), rt.artifactStore, snapshot.config.Artifacts)
 		if err != nil {
 			workspace.Keep()

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"github.com/gin-gonic/gin"
 	store "github.com/lubanAgent/luban/internal/app/mysql"
+	runtime "github.com/lubanAgent/luban/internal/app/run"
 
 	"github.com/lubanAgent/luban/internal/app/skill"
 	sdk "github.com/lubanAgent/luban/sdk"
@@ -20,6 +21,7 @@ import (
 )
 
 type Platform struct {
+	ReplayPolicies       map[string]runtime.ReplayPolicy
 	WorkspaceRoot        string
 	ModelHTTP            sdk.HTTPDoer
 	WorkflowFunctions    map[string]any
@@ -119,6 +121,7 @@ func (p *Platform) mount(api *gin.RouterGroup) {
 	api.GET("/me", func(c *gin.Context) {
 		c.JSON(200, gin.H{"member": member(c), "attachments": p.Objects != nil, "go_tools": slices.Sorted(maps.Keys(p.WorkflowTools)), "go_functions": slices.Sorted(maps.Keys(p.WorkflowFunctions))})
 	})
+	p.mountDrafts(api)
 	p.mountRuns(api)
 	p.mountTrialCases(api)
 	p.mountModels(api)
@@ -262,7 +265,9 @@ func (p *Platform) save(k store.Catalog) gin.HandlerFunc {
 				return
 			}
 		}
-		id, err := store.Save(p.db(c), p.Objects, k, member(c), id, d)
+		objects, done := p.trackSkillUploads(p.db(c))
+		defer done()
+		id, err := store.Save(p.db(c), objects, k, member(c), id, d)
 		if err != nil {
 			fail(c, err)
 			return
@@ -318,7 +323,10 @@ func (p *Platform) download(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	for _, f := range out.Attachments {
+	p.downloadFile(c, out.Attachments)
+}
+func (p *Platform) downloadFile(c *gin.Context, files []store.File) {
+	for _, f := range files {
 		if f.RelativePath == c.Query("path") {
 			if p.Objects == nil {
 				fail(c, store.Invalid("当前实例尚未配置 COS"))

@@ -18,16 +18,20 @@ func TestInstallSchema(t *testing.T) {
 		}
 		seen[table.name] = table.columns
 	}
-	if len(seen) != 38 {
-		t.Fatalf("got %d tables, want 17 platform and 21 Trace tables", len(seen))
+	if len(seen) != 41 {
+		t.Fatalf("got %d tables, want 20 platform and 21 Trace tables", len(seen))
 	}
 	for table, column := range map[string]string{
-		"tblLubanAgentRevision": "output_schema",
-		"tblLubanAgent":         "is_deleted",
-		"tblLubanSkill":         "is_deleted",
-		"tblLubanModel":         "model_type",
-		"tblLubanMCPConnection": "request_config",
-		"tblLubanTaskRun":       "progress_json",
+		"tblLubanAgentRevision":  "source_draft_id",
+		"tblLubanWorkspaceDraft": "lock_version",
+		"tblLubanRunSnapshot":    "config_cipher",
+		"tblLubanNodeCheckpoint": "visit_no",
+		"tblLubanSkillRevision":  "save_hash",
+		"tblLubanAgent":          "is_deleted",
+		"tblLubanSkill":          "is_deleted",
+		"tblLubanModel":          "model_type",
+		"tblLubanMCPConnection":  "request_config",
+		"tblLubanTaskRun":        "progress_json",
 	} {
 		if !slices.Contains(seen[table], column) {
 			t.Errorf("missing %s.%s", table, column)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 
+	"github.com/lubanAgent/luban/internal/app/run"
 	"github.com/lubanAgent/luban/internal/app/skill"
 	"github.com/lubanAgent/luban/internal/logging"
 	sdk "github.com/lubanAgent/luban/sdk"
@@ -17,10 +18,11 @@ type COS = skill.Store
 type LogFunc = logging.Func
 
 type options struct {
-	log   LogFunc
-	files COS
-	model sdk.HTTPDoer
-	db    *gorm.DB
+	policies map[string]run.ReplayPolicy
+	log      LogFunc
+	files    COS
+	model    sdk.HTTPDoer
+	db       *gorm.DB
 }
 type Option func(*options) error
 
@@ -66,4 +68,12 @@ func collect(opts []Option) (o options, err error) {
 		}
 	}
 	return o, nil
+}
+
+// ReplayPolicy lists the workflow state a registered function may restore.
+type ReplayPolicy = run.ReplayPolicy
+
+// WithReplayPolicies declares recoverable inputs by trusted implementation name.
+func WithReplayPolicies(policies map[string]ReplayPolicy) Option {
+	return func(o *options) error { return set(&o.policies, policies, "replay policies") }
 }

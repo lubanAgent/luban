@@ -26,6 +26,7 @@ type TrialToolSet struct {
 	runnable        []sdk.Tool
 	DisplayNames    map[string]string
 	localTools      map[uint64]string
+	readOnly        map[string]bool
 }
 
 func (t checkedTool) Invoke(c *gin.Context, input any) (any, error) {
@@ -35,9 +36,9 @@ func (t checkedTool) Invoke(c *gin.Context, input any) (any, error) {
 	return t.Tool.Invoke(c, input)
 }
 
-// TrialTools builds capabilities only from the persisted revision's bindings.
-func TrialTools(db *gorm.DB, actor store.Member, d store.Definition, objects skill.Objects, mcpConfig mcpclient.Config, registered map[string]sdk.Tool) (TrialToolSet, error) {
-	tools := TrialToolSet{DisplayNames: make(map[string]string), localTools: make(map[uint64]string), mcpTools: map[uint64][]string{}, missingMCP: map[uint64]string{}}
+// TrialTools builds only bound capabilities. Frozen draft attachments never fall back to head.
+func TrialTools(db *gorm.DB, actor store.Member, d store.Definition, objects skill.Objects, mcpConfig mcpclient.Config, registered map[string]sdk.Tool, frozen ...store.TrialSkill) (TrialToolSet, error) {
+	tools := TrialToolSet{readOnly: map[string]bool{}, DisplayNames: make(map[string]string), localTools: make(map[uint64]string), mcpTools: map[uint64][]string{}, missingMCP: map[uint64]string{}}
 	catalog, _ := store.Kind("tools")
 	for _, id := range d.Tools {
 		item, err := store.Get(db, catalog, actor, id, 0)
@@ -66,6 +67,19 @@ func TrialTools(db *gorm.DB, actor store.Member, d store.Definition, objects ski
 			impl = skillfile.Tool{Read: func(ctx context.Context, in skillfile.Request) (string, error) {
 				skills, _ := store.Kind("skills")
 				for _, binding := range d.Skills {
+					if binding.DraftID != "" {
+						for _, doc := range frozen {
+							if skillBinding(doc) != binding || doc.Key != in.Skill {
+								continue
+							}
+							var row struct{ OwnerID uint64 }
+							if err := db.WithContext(ctx).Table("tblLubanSkill").Select("owner_id").Where("id=? AND skill_key=? AND enabled=1 AND is_deleted=0", binding.ID, in.Skill).Take(&row).Error; err != nil || !actor.Admin() && row.OwnerID != actor.ID {
+								return "", store.Forbidden
+							}
+							return readBoundText(ctx, objects, doc.Files, in.Path)
+						}
+						continue
+					}
 					info, err := store.Get(db.WithContext(ctx), skills, actor, binding.ID, binding.Revision)
 					if err != nil {
 						return "", err
@@ -76,14 +90,7 @@ func TrialTools(db *gorm.DB, actor store.Member, d store.Definition, objects ski
 					if !info.Enabled {
 						return "", store.Invalid("绑定的 Skill 已停用")
 					}
-					paths := make([]string, 0, len(info.Attachments))
-					for _, f := range info.Attachments {
-						paths = append(paths, f.RelativePath)
-						if f.RelativePath == in.Path {
-							return store.ReadReferenceText(ctx, objects, f)
-						}
-					}
-					return "", &skillfile.MissingPath{Paths: paths}
+					return readBoundText(ctx, objects, info.Attachments, in.Path)
 				}
 				return "", store.Invalid("本次 Run 未绑定该 Skill")
 			}}
@@ -95,6 +102,7 @@ func TrialTools(db *gorm.DB, actor store.Member, d store.Definition, objects ski
 			return TrialToolSet{}, store.Invalid("找不到工具实现")
 		}
 		tools.boundLocalTools++
+		tools.readOnly[impl.Name()] = item.Definition.AccessMode == "read"
 		tools.DisplayNames[impl.Name()] = item.Name
 		tools.localTools[id] = impl.Name()
 		tools.runnable = append(tools.runnable, checkedTool{impl, func(ctx context.Context) error {
@@ -102,7 +110,7 @@ func TrialTools(db *gorm.DB, actor store.Member, d store.Definition, objects ski
 			if err != nil {
 				return err
 			}
-			if !current.Enabled || current.Definition.Kind != item.Definition.Kind || current.Definition.ImplRef != item.Definition.ImplRef {
+			if !current.Enabled || current.Definition.Kind != item.Definition.Kind || current.Definition.AccessMode != item.Definition.AccessMode || current.Definition.ImplRef != item.Definition.ImplRef {
 				return store.Invalid("工具已停用或配置已变更")
 			}
 			return nil
@@ -156,4 +164,40 @@ func (t TrialToolSet) forNode(step store.FlowStep) (names, unavailable []string,
 		names = append(names, specs...)
 	}
 	return names, unavailable, nil
+}
+
+func readBoundText(ctx context.Context, objects skill.Objects, files []store.File, path string) (string, error) {
+	paths := make([]string, 0, len(files))
+	for _, f := range files {
+		paths = append(paths, f.RelativePath)
+		if f.RelativePath == path {
+			return store.ReadReferenceText(ctx, objects, f)
+		}
+	}
+	return "", &skillfile.MissingPath{Paths: paths}
+}
+
+type guardedTool struct {
+	sdk.Tool
+	kind string
+}
+
+func currentWindow(c *gin.Context) *Window {
+	v, _ := c.Get(windowKey)
+	w, _ := v.(*Window)
+	return w
+}
+
+func (t guardedTool) Invoke(c *gin.Context, input any) (any, error) {
+	w := currentWindow(c)
+	if w == nil || w.Authorize == nil {
+		return t.Tool.Invoke(c, input)
+	}
+	scope, ok := sdk.CurrentAgent(c)
+	if !ok {
+		return nil, store.Forbidden
+	}
+	return w.dispatch(c, scope.FlowIndex, t.kind, t.Name(), input, func() (any, error) {
+		return t.Tool.Invoke(c, input)
+	})
 }

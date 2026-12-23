@@ -2,10 +2,10 @@ package web
 
 import (
 	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
-
 	"slices"
 	"strconv"
 	"strings"
@@ -13,7 +13,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
-	"github.com/google/uuid"
 	store "github.com/lubanAgent/luban/internal/app/mysql"
 	runtime "github.com/lubanAgent/luban/internal/app/run"
 	"gorm.io/gorm"
@@ -24,6 +23,9 @@ const taskBusinessType = "hosted_task"
 const maxTaskInput = 128 << 10
 
 type taskRun struct {
+	Channel, LeaseToken                                          string
+	HasSnapshot                                                  bool
+	SkillID                                                      uint64 `gorm:"-"`
 	ID, AgentID, RevisionNo, MemberID                            uint64
 	RunID, Status                                                string
 	TurnNo                                                       uint64
@@ -56,12 +58,19 @@ func (task taskRun) traces() []string {
 }
 
 func (p *Platform) sealTask(runID string, material taskMaterial) ([]byte, error) {
+	return p.sealTaskInput(runID, material, false)
+}
+
+func (p *Platform) sealTaskInput(runID string, material taskMaterial, node bool) ([]byte, error) {
 	plain, err := json.Marshal(material)
 	if err != nil {
 		return nil, err
 	}
-	if len(plain) > maxTaskInput {
+	if !node && len(plain) > maxTaskInput {
 		return nil, store.Invalid("累计任务材料超过 128 KiB")
+	}
+	if len(plain) > (1<<20)+4096 {
+		return nil, store.Invalid("累计任务材料超过 1 MiB")
 	}
 	return p.sealMaterial("task:"+runID, plain, false)
 }
@@ -101,12 +110,11 @@ func (p *Platform) openMaterial(scope string, sealed []byte, dest any) error {
 }
 
 func safeTaskInput(input json.RawMessage) string {
-	var value any
-	if json.Unmarshal(input, &value) != nil {
+	input = runtime.EntryValue(input)
+	if !json.Valid(input) {
 		return ""
 	}
-	encoded, _ := json.Marshal(value)
-	safe := runtime.RedactInputURLs(encoded, encoded)
+	safe := safeView(input)
 	var text string
 	if json.Unmarshal(safe, &text) == nil {
 		return text
@@ -157,29 +165,20 @@ func (p *Platform) submitTask(c *gin.Context) {
 		fail(c, err)
 		return
 	}
-	missing, err := taskRequirements(item.Definition, material.Input)
+	plan, _, err := newPlan(p.db(c), member(c), item, debugSubmission{Config: configChoice{Source: "revision", Revision: item.Revision}}, "execute", nil)
 	if err != nil {
 		fail(c, err)
 		return
 	}
-	id := "run_" + strings.ReplaceAll(uuid.NewString(), "-", "")
-	sealed, err := p.sealTask(id, material)
+	q, err := p.newTask(*plan, material)
+	if err == nil {
+		err = p.db(c).Transaction(q.save)
+	}
 	if err != nil {
 		fail(c, err)
 		return
 	}
-	task := taskRun{RunID: id, AgentID: item.ID, RevisionNo: item.Revision, MemberID: member(c).ID, Status: "queued",
-		TurnNo: 1, InputCipher: sealed, InputPreview: taskPreview(material.Input)}
-	task.ProgressJSON, _ = json.Marshal(initialTaskProgress(item.Definition, 1))
-	if len(missing) > 0 {
-		task.Status = "waiting"
-		task.RequestJSON, _ = json.Marshal(materialRequest{Fields: missing})
-	}
-	if err := p.db(c).Table(taskTable).Create(&task).Error; err != nil {
-		fail(c, err)
-		return
-	}
-	c.JSON(http.StatusAccepted, gin.H{"run_id": id, "status": task.Status, "revision": task.RevisionNo})
+	c.JSON(http.StatusAccepted, gin.H{"run_id": q.task.RunID, "status": q.task.Status, "revision": item.Revision})
 }
 
 // materialForSubmission reuses only Runs visible to the submitting member and
@@ -196,12 +195,40 @@ func (p *Platform) materialForSubmission(c *gin.Context, item store.Detail, subm
 	var source taskRun
 	err := db.Table(taskTable).Where("run_id=? AND agent_id=? AND member_id=?", runID, item.ID, member(c).ID).Take(&source).Error
 	if err == nil {
+		if source.HasSnapshot {
+			var origin snapshotRow
+			if e := db.Table(snapshotTable).Select("scope,expires_at").Where("run_id=? AND member_id=? AND agent_id=?", source.RunID, source.MemberID, item.ID).Take(&origin).Error; e != nil {
+				return taskMaterial{}, e
+			}
+			if nodeScope(origin.Scope) {
+				return taskMaterial{}, store.Invalid("局部输入不能用于整单重跑")
+			}
+			if time.Now().After(origin.ExpiresAt) {
+				return taskMaterial{}, expiredMaterial
+			}
+		}
 		material, err := p.openTask(source)
 		if err != nil {
 			return taskMaterial{}, err
 		}
 		material.ReplayRunID = runID
 		return material, nil
+	}
+	if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return taskMaterial{}, err
+	}
+	var syncRow snapshotRow
+	err = db.Table(snapshotTable).Where("run_id=? AND member_id=? AND agent_id=? AND channel='execute'", runID, member(c).ID, item.ID).Take(&syncRow).Error
+	if err == nil {
+		if time.Now().After(syncRow.ExpiresAt) {
+			return taskMaterial{}, expiredMaterial
+		}
+		var m taskMaterial
+		if err = p.openMaterial("input:"+syncRow.aad(), syncRow.InputCipher, &m); err != nil {
+			return taskMaterial{}, err
+		}
+		m.ReplayRunID = runID
+		return m, nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return taskMaterial{}, err
@@ -238,22 +265,30 @@ func (p *Platform) requestTask(c *gin.Context, columns ...string) (*taskRun, boo
 		return nil, false
 	}
 	var task taskRun
-	query := p.db(c).Table(taskTable).Where("run_id=? AND agent_id=? AND member_id=?", c.Param("run"), id, member(c).ID)
+	skill := uint64(0)
+	if strings.Contains(c.FullPath(), "/skills/") {
+		skill, id = id, 0
+	}
+	db, a := p.db(c), member(c)
+	query := db.Table(taskTable).Where("run_id=? AND agent_id=? AND member_id=?", c.Param("run"), id, a.ID)
+	if skill != 0 {
+		query = query.Where("channel='skill' AND EXISTS (SELECT 1 FROM tblLubanRunSnapshot r WHERE r.run_id=tblLubanTaskRun.run_id AND r.skill_id=?)", skill)
+	}
 	if len(columns) > 0 {
-		query = query.Select(columns)
+		query = query.Select(append(columns, "run_id", "agent_id", "member_id", "channel", "has_snapshot", "request_json"))
 	}
 	err = query.Take(&task).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if errors.Is(err, gorm.ErrRecordNotFound) && skill == 0 {
 		return nil, false
+	}
+	if err == nil {
+		_, err = checkParent(db, a, id, skill)
 	}
 	if err != nil {
 		fail(c, err)
 		return nil, true
 	}
-	if _, ok := p.trialAgent(c, task.RevisionNo); !ok {
-		return nil, true
-	}
-
+	task.SkillID = skill
 	return &task, true
 }
 
@@ -276,8 +311,13 @@ func (p *Platform) supplementTask(c *gin.Context) {
 		fail(c, store.Problem{Status: 409, Message: "任务状态已更新，请刷新后查看"})
 		return
 	}
-	item, ok := p.trialAgent(c, task.RevisionNo)
-	if !ok {
+	item, plan, err := p.loadTaskConfig(p.db(c), member(c), *task)
+	if err != nil {
+		fail(c, err)
+		return
+	}
+	if plan != nil && nodeScope(plan.Row.Scope) {
+		fail(c, store.Invalid("请通过节点输入继续调试"))
 		return
 	}
 	if !item.Enabled || item.Deleted {
@@ -359,7 +399,7 @@ func (p *Platform) taskProgress(c *gin.Context) {
 		}
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"status": task.Status, "progress": json.RawMessage(task.ProgressJSON)})
+	c.JSON(http.StatusOK, gin.H{"action": actionPreview(task.RequestJSON), "status": task.Status, "progress": json.RawMessage(task.ProgressJSON)})
 }
 
 func (p *Platform) respondTaskResult(c *gin.Context) bool {
@@ -367,9 +407,17 @@ func (p *Platform) respondTaskResult(c *gin.Context) bool {
 	if task == nil {
 		return exists
 	}
-	item, ok := p.trialAgent(c, task.RevisionNo)
-	if !ok {
+	item, err := checkParent(p.db(c), member(c), task.AgentID, task.SkillID)
+	if err != nil {
+		fail(c, err)
 		return true
+	}
+	var snap snapshotRow
+	if task.HasSnapshot {
+		if err = p.db(c).Table(snapshotTable).Omit("config_cipher", "input_cipher").Where("run_id=? AND member_id=? AND agent_id=?", task.RunID, task.MemberID, task.AgentID).Take(&snap).Error; err != nil {
+			fail(c, err)
+			return true
+		}
 	}
 	row := trialHistoryRow{RunID: task.RunID, AgentID: task.AgentID, AgentName: item.Name,
 		RequestID: strconv.FormatUint(task.RevisionNo, 10), StartedAt: task.CreatedAt, DurationNS: task.DurationNS, Status: task.Status}
@@ -380,14 +428,27 @@ func (p *Platform) respondTaskResult(c *gin.Context) bool {
 	}
 	row.TokenUsage = usage
 	// Read the persisted material, but do not expose credentials in signed input URLs.
-	material, err := p.openTask(*task)
-	if err != nil {
-		fail(c, err)
-		return true
+	var material taskMaterial
+	expired := task.HasSnapshot && task.Channel != "execute" && task.Status != "running" && task.Status != "queued" && task.Status != "waiting" && !snap.ExpiresAt.After(time.Now())
+	if !expired {
+		material, err = p.openTask(*task)
+		if err != nil {
+			fail(c, err)
+			return true
+		}
 	}
 	output, refs := task.output()
-	c.JSON(http.StatusOK, gin.H{"run": row, "input": safeTaskInput(material.Input), "answers": material.Answers,
-		"output": output, "artifacts": artifactLinks(refs), "error": task.ErrorMsg, "request": json.RawMessage(task.RequestJSON),
+	var req json.RawMessage
+	if task.Status == "waiting" {
+		req = task.RequestJSON
+	}
+	var manifest struct {
+		Simulated bool   `json:"simulated"`
+		Check     string `json:"check"`
+	}
+	_ = json.Unmarshal(snap.Manifest, &manifest)
+	c.JSON(http.StatusOK, gin.H{"run": row, "scope": snap.Scope, "input_expired": expired, "case_version": snap.CaseVersion, "node_uid": snap.NodeUID, "config_hash": hex.EncodeToString(snap.ConfigHash), "check": manifest.Check, "simulated": manifest.Simulated, "action": actionPreview(task.RequestJSON), "input": safeTaskInput(material.Input), "answers": material.Answers,
+		"output": output, "artifacts": artifactLinks(refs), "error": task.ErrorMsg, "request": req,
 		"progress": json.RawMessage(task.ProgressJSON), "replay_run_id": material.ReplayRunID, "turn": task.TurnNo, "traces": task.traces(), "trace_warning": task.TraceWarning})
 	return true
 }

@@ -247,3 +247,6 @@ textarea { width: 100%; min-height: 105px; max-height: 42vh; resize: vertical; p
 .model-usage td:first-child { width: 50%; overflow-wrap: anywhere }
 .model-usage td:not(:first-child) { white-space: nowrap; font-variant-numeric: tabular-nums }
 .token-summary { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)) }
+
+.checkpoint-link { display:inline-block; margin:8px 10px 0 0; font-size:13px; text-decoration:none; line-height:1.6; color:#2948c7; background:#eef3ff; border-radius:6px; padding:5px 10px }
+.checkpoint-picker summary { margin-top:8px; cursor:pointer }

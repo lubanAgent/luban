@@ -108,11 +108,11 @@ function configuration(item) {
   return root;
 }
 
-function versionList(item,base,versions,selectExecution) {
+function versionList(item,base,versions,selectExecution,api,editable) {
   const executionRevision=item.execution_revision;
   return el('div',{},el('p',{class:'muted revision-hint'},
     (executionRevision?'':'尚未指定执行版本。')+'API 未指定版本时使用这里选定的版本。'),
-    revisionList(base,item.head_no,versions,'查看配置',{executionRevision,selectExecution,resourceName:item.name}));
+    revisionList(base,item.head_no,versions,'查看配置',{executionRevision,selectExecution,resourceName:item.name,api,editable}));
 }
 
 export function agentDetail({item,tab,versions,api,editable,recent,debugRun,useCases,selectExecution,toggleEnabled}) {
@@ -120,7 +120,8 @@ export function agentDetail({item,tab,versions,api,editable,recent,debugRun,useC
   const historical=item.revision!==item.head_no;
   const error=notice();
   const actions=el('div',{class:'actions agent-heading-actions'});
-  if(editable&&item.enabled&&!historical)actions.append(link('编辑配置',base+'/edit','agent-button'));
+  if(editable&&item.enabled)actions.append(link(historical?'基于此版编辑':item.draft_id?'继续编辑':'编辑配置',
+    base+'/edit'+(historical?'?base='+item.revision:''),'agent-button primary'));
   if(editable){
     const status=button(item.enabled?'停用':'启用',async()=>{
       status.disabled=true;
@@ -144,7 +145,7 @@ export function agentDetail({item,tab,versions,api,editable,recent,debugRun,useC
   let content;
   switch(tab){
     case 'config': content=configuration(item);break;
-    case 'versions': content=versionList(item,base,versions,editable?selectExecution:undefined);break;
+    case 'versions': content=versionList(item,base,versions,editable?selectExecution:undefined,api,editable);break;
     case 'debug': content=trialPanel(item,api,{editable,versions,debugRun,useCases});break;
     default: content=overview(item,recent);
   }

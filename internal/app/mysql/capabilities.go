@@ -98,6 +98,9 @@ func SaveWorkflowFunction(db *gorm.DB, m Member, id uint64, d WorkflowFunction) 
 			return Invalid("函数标识登记后固定")
 		}
 		if old.ImplRef != d.ImplRef || (old.Signature != "" && old.Signature != d.Signature) {
+			if err := protectDraft(tx, "function", id, ""); err != nil {
+				return err
+			}
 			var refs int64
 			if err := tx.Table("tblLubanAgentRevisionFunction").Where("function_id = ?", id).Count(&refs).Error; err != nil {
 				return err

@@ -24,7 +24,7 @@ export function trialPanel(item,api,{editable,versions,debugRun,useCases}){
   const form=el('form',{class:'agent-editor-card trial-form'},el('h2',{},'任务输入'),
     el('div',{class:'debug-selectors'},field('执行版本',el('span',{class:'model-select'},selected)),
       field('任务来源',el('span',{class:'model-select'},mode))),
-    fields,cases.root,replay,connection,submit);
+    fields,cases.root,replay,connection,el('p',{class:'muted'},'按正式版本真实调用。若要修改配置或局部验证，请进入开发页。'),submit);
   let active=null, loading=0, submitting=false;
   let replayRuns=[], loadingReplay=false;
 

@@ -55,7 +55,7 @@ function connectionPicker(d,mcpConnections){
   return {node:mcpPicker.childElementCount>1?mcpPicker:null,read:()=>[...selectedMCP]};
 }
 
-function createStep(step, skills, tools, models, functions, registration, mcpConnections, defaults=false) {
+function stepFields(step, skills, tools, models, functions, registration, mcpConnections, defaults=false) {
   const isModel = step.type === 'model';
   const name = text(step.name, true);
   name.placeholder = isModel ? '例如：生成会议纪要' : '例如：整理输入文本';
@@ -88,6 +88,12 @@ function createStep(step, skills, tools, models, functions, registration, mcpCon
   };
 }
 
+function createStep(step,...args){
+  const fields=stepFields(step,...args);
+  const uid=step.node_uid||crypto.randomUUID();
+  return {...fields,uid,read:()=>({...fields.read(),node_uid:uid})};
+}
+
 export function agentDesigner(d, skills, tools, models, functions, onImport, newAgent=false, mcpConnections=[]) {
   const panel=el('section',{class:'design-panel'});
   let sourceProject=d.projectKey||'',sourceApp=d.sourceAppKey||'';
@@ -112,30 +118,46 @@ export function agentDesigner(d, skills, tools, models, functions, onImport, new
     const next=active+offset;
     if(next<0||next>=steps.length)return;
     const [picked]=steps.splice(active,1);
-    steps.splice(next,0,picked);active=next;paintSteps();
+    steps.splice(next,0,picked);active=next;paintSteps(true);
   }
-  function paintSteps() {
+  function dirty(){panel.dispatchEvent(new Event('change',{bubbles:true}));}
+  function paintSteps(changed=false) {
+    if(changed)dirty();
     count.textContent=steps.length+' 个节点';
     active=Math.max(0,Math.min(active,steps.length-1));
     outline.replaceChildren();stepEditor.replaceChildren();
     for(const [index,step] of steps.entries()){
       const typeName=step.type==='model'?'模型':'函数';
       const label=el('span');
-      const pick=el('button',{type:'button',class:'step-link','aria-current':index===active?'step':undefined,
+      const pick=el('button',{type:'button',class:'step-link',draggable:'true','data-uid':step.uid,'aria-current':index===active?'step':undefined,
         onclick:()=>{active=index;paintSteps();outline.querySelector('[aria-current=step]')?.focus({preventScroll:true});}},
         el('span',{class:'step-num'},String(index+1).padStart(2,'0')),
         el('span',{class:'step-copy'},label,el('small',{},typeName)));
       step.name.oninput=()=>{label.title=label.textContent=step.name.value||'未命名节点';};
       step.name.oninput();
+      pick.ondragstart=e=>e.dataTransfer.setData('application/x-luban-step',step.uid);
+      pick.ondragover=e=>{if(e.dataTransfer.types.includes('application/x-luban-step'))e.preventDefault();};
+      pick.ondrop=e=>{
+        e.preventDefault();
+        const source=steps.findIndex(s=>s.uid===e.dataTransfer.getData('application/x-luban-step'));
+        if(source>=0&&source!==index){active=source;move(index-source);}
+      };
       outline.append(pick);
     }
+    panel.dispatchEvent(new CustomEvent('selectnode',{detail:steps[active]?.uid}));
     if(!steps.length){stepEditor.append(el('p',{class:'empty'},'添加第一个模型或函数节点'));return;}
     const step=steps[active];
     const up=button('上移',()=>move(-1)), down=button('下移',()=>move(1));
     up.disabled=active===0;down.disabled=active===steps.length-1;
-    const remove=button('移除',()=>{steps.splice(active,1);paintSteps();});
+    const remove=button('移除',()=>{steps.splice(active,1);paintSteps(true);});
+    const duplicate=button('复制',()=>{
+      if(steps.length>=64)return;
+      const copy=step.read();
+      steps.splice(++active,0,stepView({...copy,name:copy.name+' 副本',node_uid:undefined}));
+      paintSteps(true);
+    });
     stepEditor.append(el('header',{},el('div',{class:'node-heading'},el('strong',{},step.type==='model'?'模型节点':'函数节点'),el('small',{},'第 '+(active+1)+' 步')),
-      el('div',{class:'step-actions'},up,down,remove)),step.body);
+      el('div',{class:'step-actions'},up,down,duplicate,remove)),step.body);
     revealActiveStep();
   }
   function revealActiveStep() {
@@ -148,7 +170,7 @@ export function agentDesigner(d, skills, tools, models, functions, onImport, new
   function add(type) {
     if(steps.length>=64){feedback.textContent='最多支持 64 个步骤';return;}
     active=Math.min(active+1,steps.length);
-    steps.splice(active,0,stepView({type}));paintSteps();steps[active].name.focus();
+    steps.splice(active,0,stepView({type}));paintSteps(true);steps[active].name.focus();
   }
   const schema=agentInput(d.input_schema);
   const importFile=el('input',{type:'file',accept:'.json',hidden:true,'aria-label':'选择 agents.json'});
@@ -198,7 +220,7 @@ export function agentDesigner(d, skills, tools, models, functions, onImport, new
     sourceProject=result.projectKey;sourceApp=result.appKey;onImport(result);
     steps.splice(0,steps.length,...functionsReview.apply().map(stepView));
     active=Math.max(steps.findIndex(step=>step.type==='model'),0);
-    paintSteps();review.hidden=true;preview=null;
+    paintSteps(true);review.hidden=true;preview=null;
     imported.textContent='已导入 '+sourceFilename+' · '+result.appKey;
     imported.hidden=false;feedback.textContent='';
   });
@@ -221,10 +243,33 @@ export function agentDesigner(d, skills, tools, models, functions, onImport, new
   panel.append(schema.node,
     el('section',{class:'agent-flow'},el('div',{class:'toolbar'},el('h2',{},'执行节点'),
       button('导入 agents.json',()=>importFile.click())),importFile,review,feedback,imported,timeline),registration.node);
-  return {node:panel, read(){
-    if(!steps.length) throw Error('请先添加一个执行节点');
+  function bindSkill(skillID,value,includeActive=false){
+    for(const [i,step] of steps.entries()){
+      if(step.type!=='model')continue;
+      const data=step.read();
+      if(!data.skills.some(b=>b.id===skillID)&&(!includeActive||i!==active))continue;
+      data.skills=[...data.skills.filter(b=>b.id!==skillID),value];
+      steps[i]=stepView(data);
+    }
+    paintSteps(true);
+  }
+  panel.addEventListener('selectionchange',event=>{
+    const chosen=steps[active]?.read().skills||[];
+    for(const ref of chosen){
+      const previous=steps.map(s=>s.read().skills?.find(b=>b.id===ref.id))
+        .find(b=>b&&(b.revision!==ref.revision||b.draft_id!==ref.draft_id));
+      if(!previous)continue;
+      const names=steps.filter(s=>s.read().skills?.some(b=>b.id===ref.id)).map(s=>s.name.value);
+      const ok=window.confirm('同一 Skill 在所有节点使用同一份内容。同步切换以下节点？\n'+names.join('、'));
+      bindSkill(ref.id,ok?ref:previous);
+    }
+  });
+  return {node:panel, active:()=>steps[active]?.uid, flow:()=>steps.map(s=>s.read()),bindSkill,
+    select(uid){const i=steps.findIndex(s=>s.uid===uid);if(i>=0){active=i;paintSteps();}return i>=0;},
+    read(strict=false){
+    if(strict&&!steps.length) throw Error('请先添加一个执行节点');
     const flow=steps.map(step=>step.read());
-    for(const [i,node] of flow.entries()){
+    if(strict)for(const [i,node] of flow.entries()){
       if(steps[i].body.querySelector(':invalid') || !node.name || (node.type==='function'?!node.func:!node.modelName || !node.systemPrompt.trim())){
         active=i;paintSteps();steps[i].body.querySelector(':invalid')?.focus();
         steps[i].body.querySelector(':invalid')?.reportValidity();

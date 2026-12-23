@@ -20,12 +20,13 @@ func resources(db *gorm.DB, k Catalog, m Member, extraColumns ...string) *gorm.D
 	if k.Singular == "tool" {
 		cols += "r.name, 0 AS head_no"
 	} else {
-		query = query.Joins("JOIN " + k.Table + "Revision rev ON rev." + k.Singular + "_id=r.id AND rev.revision_no=r.head_no")
-		cols += "rev.name, r.head_no"
+		query = query.Joins("LEFT JOIN tblLubanWorkspaceDraft draft ON draft.resource_kind=? AND draft.resource_id=r.id", k.Singular)
+		query = query.Joins("LEFT JOIN " + k.Table + "Revision rev ON rev." + k.Singular + "_id=r.id AND rev.revision_no=r.head_no")
+		cols += "COALESCE(rev.name,draft.name,'') AS name, r.head_no, draft.draft_id, draft.lock_version AS draft_version"
 		cols += ", r.is_deleted AS deleted"
 		if k.Singular == "agent" {
 			query = query.Joins("LEFT JOIN tblLubanAgentRevision execution ON execution.id=r.trial_revision_id AND execution.agent_id=r.id")
-			cols += ", COALESCE(execution.revision_no, 0) AS execution_revision"
+			cols += ", r.execution_epoch, COALESCE(execution.revision_no, 0) AS execution_revision"
 		}
 	}
 	query = query.Select(append([]string{cols}, extraColumns...))
@@ -50,6 +51,7 @@ func get(db *gorm.DB, k Catalog, m Member, id uint64) (Resource, error) {
 }
 
 type RevisionSummary struct {
+	ChangeNote string    `json:"change_note,omitempty"`
 	RevisionNo uint64    `json:"revision"`
 	Name       string    `json:"name"`
 	Author     string    `json:"author"`
@@ -62,7 +64,7 @@ func ListRevisions(db *gorm.DB, k Catalog, m Member, id uint64) ([]RevisionSumma
 	}
 	rows := []RevisionSummary{}
 	err := db.Table(k.Table+"Revision AS rev").
-		Select("rev.revision_no, rev.name, rev.created_at, COALESCE(author.login_name, '') AS author").
+		Select("rev.revision_no, rev.name, rev.change_note, rev.created_at, COALESCE(author.login_name, '') AS author").
 		Joins("LEFT JOIN tblLubanMember author ON author.id = rev.created_by").
 		Where("rev."+k.Singular+"_id = ?", id).
 		Order("rev.revision_no DESC").Scan(&rows).Error
@@ -175,6 +177,9 @@ func resourceDetail(db *gorm.DB, k Catalog, m Member, r Resource, no uint64) (De
 		if no == 0 {
 			no = r.HeadNo
 		}
+		if no == 0 {
+			return out, nil
+		}
 		var rev revision
 		if err = db.Table(k.Table+"Revision").Where(k.Singular+"_id = ? AND revision_no = ?", id, no).Take(&rev).Error; err != nil {
 			return out, err
@@ -225,6 +230,9 @@ func resourceDetail(db *gorm.DB, k Catalog, m Member, r Resource, no uint64) (De
 						d.Flow[b.StepNo-1].FunctionID = b.FunctionID
 					}
 				}
+			}
+			if err == nil {
+				setLegacyIDs(d.Flow, id, rev.ID)
 			}
 			return out, err
 		}

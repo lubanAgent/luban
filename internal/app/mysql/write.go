@@ -55,6 +55,9 @@ func SetEnabled(db *gorm.DB, k Catalog, m Member, id uint64, on bool) error {
 // SetExecutionRevision updates only the selected revision pointer. Saving a new
 // revision changes head_no independently.
 func SetExecutionRevision(db *gorm.DB, m Member, agentID, revisionNo uint64) error {
+	return SetExecutionIfCurrent(db, m, agentID, revisionNo, nil)
+}
+func SetExecutionIfCurrent(db *gorm.DB, m Member, agentID, revisionNo uint64, epoch *uint64) error {
 	k := catalog["agents"]
 	return db.Transaction(func(tx *gorm.DB) error {
 		if _, err := editable(tx, k, m, agentID); err != nil {
@@ -65,7 +68,15 @@ func SetExecutionRevision(db *gorm.DB, m Member, agentID, revisionNo uint64) err
 			Where("agent_id=? AND revision_no=?", agentID, revisionNo).Take(&selected).Error; err != nil {
 			return err
 		}
-		return tx.Table(k.Table).Where("id=?", agentID).Update("trial_revision_id", selected.ID).Error
+		q := tx.Table(k.Table).Where("id=?", agentID)
+		if epoch != nil {
+			q = q.Where("execution_epoch=? AND enabled=1", *epoch)
+		}
+		updated := q.Updates(map[string]any{"trial_revision_id": selected.ID, "execution_epoch": gorm.Expr("execution_epoch+1")})
+		if updated.Error == nil && updated.RowsAffected != 1 {
+			return Conflict
+		}
+		return updated.Error
 	})
 }
 
@@ -91,6 +102,9 @@ func bindingAllowed(tx *gorm.DB, k Catalog, m Member, id uint64) error {
 func bind(tx *gorm.DB, revisionID uint64, m Member, d Definition) error {
 	seen := map[uint64]bool{}
 	for _, b := range d.Skills {
+		if b.DraftID != "" {
+			return Invalid("正式版本不可引用草稿")
+		}
 		if seen[b.ID] {
 			return Invalid("同一 Skill 只能选择一个修订")
 		}
@@ -215,7 +229,7 @@ func Save(db *gorm.DB, objects skill.Objects, k Catalog, m Member, id uint64, d 
 	err := db.Transaction(func(tx *gorm.DB) error {
 		if k.Singular == "agent" {
 			d.Flow = d.Steps()
-			if err := lockAgentModels(tx, d.Flow); err != nil {
+			if err := lockReferences(tx, m, d, Definition{}, false); err != nil {
 				return err
 			}
 		}
@@ -258,7 +272,11 @@ func Save(db *gorm.DB, objects skill.Objects, k Catalog, m Member, id uint64, d 
 				if err := tx.Table("tblLubanAgentRevisionTool").Where("tool_id=?", id).Count(&count).Error; err != nil {
 					return err
 				}
-				if count > 0 {
+				draftErr := protectDraft(tx, "tool", id, "")
+				if draftErr != nil && !errors.Is(draftErr, draftReferenced) {
+					return draftErr
+				}
+				if count > 0 || draftErr != nil {
 					var old struct{ Kind, ImplRef, AccessMode, InputSchema string }
 					if err := tx.Table(k.Table).Where("id=?", id).Take(&old).Error; err != nil {
 						return err
@@ -273,89 +291,7 @@ func Save(db *gorm.DB, objects skill.Objects, k Catalog, m Member, id uint64, d 
 		if head != d.Base {
 			return Conflict
 		}
-		if k.Singular == "agent" && !TrialTextSchema(d.InputSchema) {
-			if workflowFieldsSupported(d.InputSchema) {
-				var err error
-				d.InputSchema, err = requireWorkflowFields(d.InputSchema)
-				if err != nil {
-					return err
-				}
-			} else {
-				// A Workflow may carry forward an unchanged historical input format.
-				if head == 0 {
-					return Invalid("表单字段只支持文本和文件")
-				}
-				var prior struct{ InputSchema string }
-				if err := tx.Table("tblLubanAgentRevision").Select("input_schema").Where("agent_id=? AND revision_no=?", id, head).Take(&prior).Error; err != nil {
-					return err
-				}
-				if !sameJSON(prior.InputSchema, d.InputSchema) {
-					return Invalid("表单字段只支持文本和文件")
-				}
-			}
-		}
-		foreign := k.Singular + "_id"
-		rev := map[string]any{foreign: id, "revision_no": head + 1, "name": d.Name, "description": d.Description, "created_by": m.ID}
-		if k.Singular == "skill" {
-			rev["instructions"] = d.Instructions
-		} else {
-			flow := append([]FlowStep(nil), d.Flow...)
-			for i := range flow {
-				flow[i].FunctionID = 0
-			}
-			if head > 0 && d.ModelKeyCipher == "" {
-				var prior struct{ AgentConfig []byte }
-				if err := tx.Table("tblLubanAgentRevision").Select("agent_config").Where("agent_id=? AND revision_no=?", id, head).Take(&prior).Error; err != nil {
-					return err
-				}
-				var old agentSettings
-				if err := json.Unmarshal(prior.AgentConfig, &old); err != nil {
-					return err
-				}
-				if d.BaseURL == "" {
-					d.BaseURL = old.BaseURL
-				}
-				if d.BaseURL == old.BaseURL {
-					d.ModelKeyCipher = old.ModelKeyCipher
-				} else if old.ModelKeyCipher != "" {
-					return Invalid("更换网关地址时，请重新填写 API Key")
-				}
-			}
-
-			cfg, err := json.Marshal(agentSettings{
-				BaseURL: d.BaseURL, ModelKeyCipher: d.ModelKeyCipher,
-				Artifacts: d.Artifacts, Mode: d.Mode, Flow: flow,
-				ProjectKey: d.ProjectKey, SourceAppKey: d.SourceAppKey,
-			})
-			if err != nil {
-				return err
-			}
-			rev["agent_config"] = string(cfg)
-			rev["input_schema"] = string(d.InputSchema)
-			if len(d.OutputSchema) > 0 && string(d.OutputSchema) != "null" {
-				rev["output_schema"] = string(d.OutputSchema)
-			}
-		}
-		if err := tx.Table(k.Table + "Revision").Create(rev).Error; err != nil {
-			return err
-		}
-		var row struct{ ID uint64 }
-		if err := tx.Table(k.Table+"Revision").Where(foreign+"=? AND revision_no=?", id, head+1).Take(&row).Error; err != nil {
-			return err
-		}
-		if k.Singular == "skill" {
-			if err := saveFiles(tx, row.ID, files); err != nil {
-				return err
-			}
-		} else {
-			if err := bind(tx, row.ID, m, d); err != nil {
-				return err
-			}
-			if err := bindFunctions(tx, row.ID, m, d.Flow); err != nil {
-				return err
-			}
-		}
-		return tx.Table(k.Table).Where("id=?", id).Update("head_no", head+1).Error
+		return writeRevision(tx, k, m, id, head, d, files, nil)
 	})
 	return id, err
 }
@@ -372,4 +308,101 @@ func normalizedJSON(s string) string {
 	}
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+type revisionMetadata struct {
+	draftID, note         string
+	baseID                uint64
+	saveHash, contentHash []byte
+}
+
+func writeRevision(tx *gorm.DB, k Catalog, m Member, id, head uint64, d Definition, files []File, meta *revisionMetadata) error {
+	if k.Singular == "agent" && !TrialTextSchema(d.InputSchema) {
+		if workflowFieldsSupported(d.InputSchema) {
+			var err error
+			d.InputSchema, err = requireWorkflowFields(d.InputSchema)
+			if err != nil {
+				return err
+			}
+		} else {
+			// A Workflow may carry forward an unchanged historical input format.
+			if head == 0 {
+				return Invalid("表单字段只支持文本和文件")
+			}
+			var prior struct{ InputSchema string }
+			if err := tx.Table("tblLubanAgentRevision").Select("input_schema").Where("agent_id=? AND revision_no=?", id, head).Take(&prior).Error; err != nil {
+				return err
+			}
+			if !sameJSON(prior.InputSchema, d.InputSchema) {
+				return Invalid("表单字段只支持文本和文件")
+			}
+		}
+	}
+	foreign := k.Singular + "_id"
+	rev := map[string]any{foreign: id, "revision_no": head + 1, "name": d.Name, "description": d.Description, "created_by": m.ID}
+	if meta != nil {
+		rev["change_note"], rev["base_revision_id"] = meta.note, meta.baseID
+		rev["source_draft_id"], rev["save_hash"], rev["content_hash"] = meta.draftID, meta.saveHash, meta.contentHash
+	}
+
+	if k.Singular == "skill" {
+		rev["instructions"] = d.Instructions
+	} else {
+		flow := append([]FlowStep(nil), d.Flow...)
+		for i := range flow {
+			flow[i].FunctionID = 0
+		}
+		if meta == nil && head > 0 && d.ModelKeyCipher == "" {
+			var prior struct{ AgentConfig []byte }
+			if err := tx.Table("tblLubanAgentRevision").Select("agent_config").Where("agent_id=? AND revision_no=?", id, head).Take(&prior).Error; err != nil {
+				return err
+			}
+			var old agentSettings
+			if err := json.Unmarshal(prior.AgentConfig, &old); err != nil {
+				return err
+			}
+			if d.BaseURL == "" {
+				d.BaseURL = old.BaseURL
+			}
+			if d.BaseURL == old.BaseURL {
+				d.ModelKeyCipher = old.ModelKeyCipher
+			} else if old.ModelKeyCipher != "" {
+				return Invalid("更换网关地址时，请重新填写 API Key")
+			}
+		}
+
+		cfg, err := json.Marshal(agentSettings{
+			BaseURL: d.BaseURL, ModelKeyCipher: d.ModelKeyCipher,
+			Artifacts: d.Artifacts, Mode: d.Mode, Flow: flow,
+			ProjectKey: d.ProjectKey, SourceAppKey: d.SourceAppKey,
+		})
+		if err != nil {
+			return err
+		}
+		rev["agent_config"] = string(cfg)
+		rev["input_schema"] = string(d.InputSchema)
+		if len(d.OutputSchema) > 0 && string(d.OutputSchema) != "null" {
+			rev["output_schema"] = string(d.OutputSchema)
+		}
+	}
+	if err := tx.Table(k.Table + "Revision").Create(rev).Error; err != nil {
+		return err
+	}
+	var row struct{ ID uint64 }
+	if err := tx.Table(k.Table+"Revision").Where(foreign+"=? AND revision_no=?", id, head+1).Take(&row).Error; err != nil {
+		return err
+	}
+	if k.Singular == "skill" {
+		if err := saveFiles(tx, row.ID, files); err != nil {
+			return err
+		}
+	} else {
+		if err := bind(tx, row.ID, m, d); err != nil {
+			return err
+		}
+		if err := bindFunctions(tx, row.ID, m, d.Flow); err != nil {
+			return err
+		}
+	}
+	return tx.Table(k.Table).Where("id=?", id).Update("head_no", head+1).Error
 }

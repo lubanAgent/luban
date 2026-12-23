@@ -37,7 +37,9 @@ func NormalizeModelName(name string) (string, error) {
 
 // Share model locks until the revision is committed. A concurrent administrator
 // must either see this revision or finish changing the catalog before we validate.
-func lockAgentModels(tx *gorm.DB, steps []FlowStep) error {
+func lockAgentModels(tx *gorm.DB, steps []FlowStep) error { return lockModels(tx, steps, false) }
+
+func lockModels(tx *gorm.DB, steps []FlowStep, allowUnknown bool) error {
 	var names []string
 	for _, step := range steps {
 		if step.Type == "model" {
@@ -63,8 +65,11 @@ func lockAgentModels(tx *gorm.DB, steps []FlowStep) error {
 			return err
 		}
 	}
+	if len(models) != len(ids) {
+		return Conflict
+	}
 	for _, name := range names {
-		if !slices.ContainsFunc(models, func(m Model) bool { return m.Name == name }) {
+		if !allowUnknown && !slices.ContainsFunc(models, func(m Model) bool { return m.Name == name }) {
 			return Invalid("模型未登记：" + name)
 		}
 	}
@@ -74,6 +79,9 @@ func lockAgentModels(tx *gorm.DB, steps []FlowStep) error {
 // Model changes are infrequent. Read only matching metadata, including past
 // revisions and flat Loop configurations, without searching prompts or secrets.
 func protectModel(tx *gorm.DB, name string) error {
+	if err := protectDraft(tx, "model", 0, name); err != nil {
+		return err
+	}
 	var ref struct {
 		AgentID    uint64
 		RevisionNo uint64

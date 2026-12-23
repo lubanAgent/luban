@@ -8,7 +8,8 @@ const emptyCell=()=>el('span',{class:'muted'},'—');
 
 function nameCell(item,base) {
   return el('td',{class:'catalog-name'},
-    link(item.name,base,'catalog-title'),
+    link(item.name||item.key||'未命名',item.head_no?base:base+'/edit','catalog-title'),
+    item.draft_id?link((item.head_no?'继续编辑':'尚未保存版本')+' · 草稿',base+'/edit','draft-link'):null,
     item.description?el('small',{class:'catalog-description',title:item.description},item.description):null);
 }
 
@@ -17,6 +18,7 @@ function status(label,active=false) {
 }
 
 function relationList(items,render) {
+  items=items||[];
   return items.length?el('ul',{class:'catalog-relations'},...items.map(item=>el('li',{},render(item)))):emptyCell();
 }
 
@@ -39,13 +41,13 @@ function agentRow(item,remove) {
 
 function skillRow(item,remove) {
   const base='skills/'+item.id;
-  const refs=item.references;
+  const refs=item.references||[];
   const activeRefs=refs.filter(ref=>!ref.agent_deleted);
   const current=activeRefs.some(ref=>ref.latest);
   const refStatus=current?'已引用':activeRefs.length?'仅历史引用':refs.length?'仅已删除智能体引用':'暂无可见引用';
   const blocked=activeRefs.length?'「'+item.name+'」仍被未删除智能体的当前或历史版本引用，无法删除。':'';
   return el('tr',{},nameCell(item,base),
-    el('td',{},link('v'+item.head_no,base+'/v/'+item.head_no)),
+    el('td',{},item.head_no?link('v'+item.head_no,base+'/v/'+item.head_no):emptyCell()),
     el('td',{},status(refStatus,current)),
     el('td',{class:'catalog-dependencies'},relationList(refs,ref=>link(
       ref.name+' · v'+ref.revision+(ref.agent_deleted?'（已删除）':ref.latest?'':'（历史）'),'agents/'+ref.id+'/v/'+ref.revision))),

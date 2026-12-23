@@ -42,16 +42,22 @@ func RedactInputURLs(input, payload json.RawMessage) json.RawMessage {
 type redactions []urlRedaction
 
 func inputCleaner(input json.RawMessage) (redactions, bool) {
-	var fields map[string]string
-	var single string
-	if json.Unmarshal(input, &fields) != nil {
-		if json.Unmarshal(input, &single) != nil {
-			return nil, false
+	// Replay material may be a Request with URLs in nested message parts.
+	// Walk its JSON values rather than assuming the old flat form payload.
+	fields := map[string]bool{}
+	dec := json.NewDecoder(bytes.NewReader(input))
+	dec.UseNumber()
+	for {
+		v, err := dec.Token()
+		if err != nil {
+			break
 		}
-		fields = map[string]string{"": single}
+		if s, ok := v.(string); ok {
+			fields[s] = true
+		}
 	}
 	var rules redactions
-	for _, raw := range fields {
+	for raw := range fields {
 		value := strings.TrimSpace(raw)
 		if !strings.HasPrefix(value, "https://") && !strings.HasPrefix(value, "http://") {
 			continue

@@ -10,7 +10,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const version = 17
+const version = 18
 
 //go:embed init.sql
 var script string
@@ -166,7 +166,10 @@ func Ready(db *gorm.DB) error {
 	if err := verify(db, tables); err != nil {
 		return err
 	}
-	return checkSkillIndex(db, false)
+	if err := checkSkillIndex(db, false); err != nil {
+		return err
+	}
+	return checkWorkspace(db, tables, false)
 }
 
 func Migrate(db *gorm.DB, initialModels ...string) error {
@@ -201,6 +204,9 @@ func Migrate(db *gorm.DB, initialModels ...string) error {
 			if err := upgradeLegacy(conn, v); err != nil {
 				return err
 			}
+		}
+		if err := checkWorkspace(conn, tables, v < version); err != nil {
+			return err
 		}
 		if err := verify(conn, tables); err != nil {
 			return err

@@ -53,19 +53,27 @@ func SeedTools(db *gorm.DB) error {
 }
 
 func ReadReferenceText(ctx context.Context, objects skill.Objects, f File) (string, error) {
-	if objects == nil {
-		return "", Invalid("当前实例尚未配置 COS")
-	}
-	data, err := objects.Read(ctx, f.Bucket, f.ObjectKey)
+	data, err := VerifiedFile(ctx, objects, f)
 	if err != nil {
-		return "", Problem{502, "无法从 COS 读取该版文档"}
-	}
-	sum := sha256.Sum256(data)
-	if len(data) != f.SizeBytes || hex.EncodeToString(sum[:]) != f.SHA256 {
-		return "", Problem{502, "文档与该修订的校验值不符"}
+		return "", err
 	}
 	if !skillfile.ValidText(data) {
 		return "", Invalid("该文档不支持文本读取")
 	}
 	return string(data), nil
+}
+
+func VerifiedFile(ctx context.Context, objects skill.Objects, f File) ([]byte, error) {
+	if objects == nil {
+		return nil, Invalid("当前实例尚未配置 COS")
+	}
+	data, err := objects.Read(ctx, f.Bucket, f.ObjectKey)
+	if err != nil {
+		return nil, Problem{502, "无法从 COS 读取该版文档"}
+	}
+	sum := sha256.Sum256(data)
+	if len(data) != f.SizeBytes || hex.EncodeToString(sum[:]) != f.SHA256 {
+		return nil, Problem{502, "文档与该修订的校验值不符"}
+	}
+	return data, nil
 }

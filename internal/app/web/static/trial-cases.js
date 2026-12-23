@@ -97,7 +97,7 @@ export function casePanel(path,api,editable,onChange){
       if(ticket!==request)return;
       choices=list;
       for(const item of list){
-        const opt=button(item.name,()=>choose(item.id));
+        const opt=button(item.name+(item.owner_id===0?' · 共享':''),()=>choose(item.id));
         opt.value=item.id;
         picker.append(opt);
       }
@@ -132,7 +132,7 @@ export function casePanel(path,api,editable,onChange){
       error.textContent='';
       try{
         const row=await api(saved?endpoint+'/'+saved.id:endpoint,saved?'PUT':'POST',{
-          name:name.value,context:context.value,revision:target.revision,version:saved?.version,input:data.read()});
+          name:name.value,context:context.value,expected:saved?.expected,source_run_id:saved?.source_run_id,revision:target.revision,version:saved?.version,input:data.read()});
         dialog.close();
         await load(row.id);
       }catch(err){error.textContent=err.message;}

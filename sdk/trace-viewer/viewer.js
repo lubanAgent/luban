@@ -375,6 +375,33 @@
     }
     return list;
   }
+  function debugLink(cp, title) {
+    const link = element("a", title, "checkpoint-link");
+    const params = new URLSearchParams({ run:cp.run_id, trace:cp.trace_run_id, node:cp.node_uid, visit:cp.visit_no || 1 });
+    if (Number(query.get("revision"))>0) params.set("base",query.get("revision"));
+    link.href = "../#/agents/" + query.get("agent") + "/edit?" + params;
+    return link;
+  }
+
+  function renderDebug(head, entry) {
+    const rows = state.entriesForDebug?.filter(cp => cp.trace_run_id === state.selectedRun) || [];
+    if (!rows.length) return;
+    for (let parent=entry; parent?.event; parent=parent.parent) {
+      const match = rows.find(cp => cp.span_id === parent.event.spanId || (cp.span_id && cp.span_id === parent.flowWrapper?.event.spanId));
+      if (match) {
+        head.append(debugLink(match,parent === entry ? "调试此节点" : "调试所属节点"));
+        return;
+      }
+    }
+    if (rows.length===1) head.append(debugLink(rows[0],"调试此节点"));
+    else {
+      const choices = element("details",undefined,"checkpoint-picker");
+      choices.append(element("summary","选择要调试的节点"));
+      for (const cp of rows) choices.append(debugLink(cp,"调试第 "+cp.step_no+" 步"));
+      head.append(choices);
+    }
+  }
+
   function renderDetail(entry) {
     const target = byId("detail");
     target.replaceChildren();
@@ -397,6 +424,7 @@
       pills.append(element("span", `Token ${tokenText(usage)}`, "pill"));
     }
     head.append(pills);
+    renderDebug(head,entry);
     const tabs = element("nav", undefined, "detail-tabs");
     tabs.setAttribute("aria-label", "节点详情");
     for (const [key, title] of [["overview", "概览"], ["input", "输入"], ["output", "输出"]]) {
@@ -508,7 +536,7 @@
     if (/^#\/runs\/\d+\/[^/?#]+(?:\?[^#]*)?$/.test(historyPath)) {
       back.href = "../" + historyPath;
       back.textContent = "‹ 返回任务详情";
-    } else if (/^#\/(?:runs(?:\?[^#]*)?|agents\/\d+(?:\/v\/\d+)?\/runs)$/.test(historyPath)) {
+    } else if (/^#\/(?:runs(?:\?[^#]*)?|agents\/\d+(?:\/v\/\d+)?\/runs|agents\/\d+\/edit(?:\?[^#]*)?)$/.test(historyPath)) {
       back.href = "../" + historyPath;
     }
     back.hidden = false;
@@ -541,7 +569,16 @@
         return;
       }
       byId("logInput").value = JSON.stringify(events);
-      if (parse()) status.hidden = true;
+      if (parse()) {
+        status.hidden = true;
+        // The hosted route authorizes this attempt. Local logs never enable execution.
+        fetch("../api/hosted/v1/agents/"+agent+"/runs/"+run+"/checkpoints",{headers})
+          .then(r => r.ok?r.json():[]).then(rows => {
+            if (!Array.isArray(rows) || !state.groups.size || state.demo) return;
+            state.entriesForDebug=rows;
+            if (state.selected) renderDetail(state.selected);
+          }).catch(()=>{});
+      }
       else status.textContent = "这次执行的 Trace 无法解析。";
       byId("logInput").value = "";
     } catch {

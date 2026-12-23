@@ -76,29 +76,7 @@ func (d *Definition) validate(kind string) error {
 		if strings.TrimSpace(d.Instructions) == "" {
 			return Invalid("请填写 Skill 正文")
 		}
-		seen := map[string]bool{"SKILL.md": true}
-		if len(d.Files) > 64 {
-			return Invalid("每版最多 64 份附件")
-		}
-		for _, f := range d.Files {
-			if !skillfile.ValidPath(f.Path) || seen[f.Path] {
-				return Invalid("文件路径无效、重复或与入口 SKILL.md 冲突")
-			}
-			if f.SourcePath != "" && f.Content != nil {
-				return Invalid("复用旧文件和写入新内容只能选择一种")
-			}
-			if f.Content != nil && len(*f.Content) > skillfile.MaxBytes {
-				return Invalid("附件大小超过 1 MiB")
-			}
-			seen[f.Path] = true
-		}
-		for name := range seen {
-			for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
-				if seen[dir] {
-					return Invalid("文件和目录不能使用同一路径：" + dir)
-				}
-			}
-		}
+		return validateSkillFiles(d.Files)
 	case "tools":
 		if !validKey.MatchString(d.Kind) || len(d.Kind) > 16 || strings.TrimSpace(d.ImplRef) == "" || len(d.ImplRef) > 255 {
 			return Invalid("请核对工具类型和实现标识")
@@ -108,5 +86,33 @@ func (d *Definition) validate(kind string) error {
 		}
 		return validateSchema(d.InputSchema, "输入 Schema")
 	}
+	return nil
+}
+
+func validateSkillFiles(files []FileInput) error {
+	seen := map[string]bool{"SKILL.md": true}
+	if len(files) > 64 {
+		return Invalid("每版最多 64 份附件")
+	}
+	for _, f := range files {
+		if !skillfile.ValidPath(f.Path) || seen[f.Path] {
+			return Invalid("文件路径无效、重复或与入口 SKILL.md 冲突")
+		}
+		if f.SourcePath != "" && f.Content != nil {
+			return Invalid("复用旧文件和写入新内容只能选择一种")
+		}
+		if f.Content != nil && len(*f.Content) > skillfile.MaxBytes {
+			return Invalid("附件大小超过 1 MiB")
+		}
+		seen[f.Path] = true
+	}
+	for name := range seen {
+		for dir := path.Dir(name); dir != "."; dir = path.Dir(dir) {
+			if seen[dir] {
+				return Invalid("文件和目录不能使用同一路径：" + dir)
+			}
+		}
+	}
+
 	return nil
 }

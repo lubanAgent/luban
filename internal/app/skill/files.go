@@ -96,3 +96,18 @@ func (a *Archive) DeleteArtifact(ctx context.Context, ref sdk.Artifact) error {
 	}
 	return nil
 }
+
+// DeleteSkillObject accepts only immutable keys minted by this archive.
+// The caller must have rechecked that no retained manifest uses the object.
+func (a *Archive) DeleteSkillObject(ctx context.Context, bucket, key string) error {
+	parts := strings.Split(key, "/")
+	if !a.valid(bucket, key) || len(parts) != 4 || parts[1] != "skills" {
+		return errors.New("invalid Skill object")
+	}
+	id, err := uuid.Parse(parts[2])
+	sum, e := hex.DecodeString(parts[3])
+	if err != nil || id.String() != parts[2] || id.Version() != 4 || e != nil || len(sum) != sha256.Size || hex.EncodeToString(sum) != parts[3] {
+		return errors.New("invalid Skill object key")
+	}
+	return a.store.Delete(ctx, key)
+}

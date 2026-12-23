@@ -43,6 +43,9 @@ type Member struct {
 func (m Member) Admin() bool { return m.RoleCode == "admin" }
 
 type Resource struct {
+	DraftID           string `json:"draft_id,omitempty"`
+	DraftVersion      uint64 `json:"draft_version,omitempty"`
+	ExecutionEpoch    uint64 `json:"execution_epoch"`
 	Deleted           bool   `json:"deleted,omitempty"`
 	ID                uint64 `json:"id"`
 	ResourceKey       string `json:"key"`
@@ -82,6 +85,7 @@ type Definition struct {
 	Files           []FileInput     `json:"files"`
 }
 type SkillBinding struct {
+	DraftID  string `json:"draft_id,omitempty"`
 	ID       uint64 `json:"id"`
 	Revision uint64 `json:"revision"`
 }
@@ -96,7 +100,7 @@ type File struct {
 	ObjectKey    string `json:"-"`
 	Bucket       string `json:"-"`
 	MediaType    string `json:"media_type"`
-	SHA256       string `gorm:"column:sha256" json:"-"`
+	SHA256       string `gorm:"column:sha256" json:"sha256,omitempty"`
 }
 type Catalog struct {
 	Singular string

@@ -93,6 +93,7 @@ func (a *App) open(ctx context.Context) (*web.Platform, func(), error) {
 		ModelKeyPath: a.path("luban-model.masterkey"), ModelMasterKey: a.masterKey,
 		GatewayHosts: a.cfg.GatewayHosts, MCPHosts: a.cfg.MCPHosts, WorkflowModelTimeout: a.cfg.WorkflowTimeout}
 	p.WorkflowFunctions, p.WorkflowTools = agents.Workbench()
+	p.ReplayPolicies = a.opts.policies
 	if a.cfg.HTTP.Local {
 		token, err := a.secret("", "LUBAN_BOOTSTRAP_TOKEN")
 		if err != nil {

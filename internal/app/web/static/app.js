@@ -1,3 +1,5 @@
+import {draftSession,guardEdits,openDraft,dialog,decide} from './draft.js';
+import {debugPanel,trySkill} from './debug-panel.js';
 import {taskDetail} from './run-table.js';
 import {runHistoryPage} from './run-history.js';
 import {agentDetail} from './agent-detail.js';
@@ -10,6 +12,8 @@ import {agentDesigner} from './editors.js';
 import {modelRegistry} from './model-registry.js';
 import {toolEditor} from './tool-editor.js';
 import {capabilityListing, capabilityDetail, capabilityEditor, capabilityTabs, capabilityTitle, referenceTable, toolSource} from './capabilities.js';
+const edits=guardEdits();
+let displayedHash=location.hash;
 const app = document.querySelector('#app');
 const labels = {agents:'智能体管理', runs:'任务记录', skills:capabilityTitle};
 const capabilityKinds = ['skills','tools','functions','mcp-connections'];
@@ -32,7 +36,8 @@ async function api(path, method='GET', body, binary=false) {
       login();
       throw Error('请重新登录');
     }
-    const error=Error(json.error || '服务暂不可用');
+    const error=Error(json.error || json.message || '服务暂不可用');
+    error.status=response.status;error.code=json.code;
     if(json.run_id)error.runId=json.run_id;
     throw error;
   }
@@ -62,7 +67,7 @@ function shell(kind,wide) {
     nav.append(entry);
   }
   if(identity.member.role_code==='admin') nav.append(link('智能体可用模型管理','models','nav '+(kind==='models'?'selected':'')));
-  nav.append(el('div',{class:'foot'},identity.member.login_name,credential?button('退出',()=>{sessionStorage.removeItem(tokenKey);location.reload();}):null));
+  nav.append(el('div',{class:'foot'},identity.member.login_name,credential?button('退出',async()=>{if(await edits.release()){sessionStorage.removeItem(tokenKey);location.reload();}}):null));
   page=el('main',{class:wide?'content catalog-content':'content'});
   page.append(el('p',{class:'muted',role:'status'},'正在加载…'));
   app.replaceChildren(el('div',{class:'shell'},nav,page));
@@ -109,10 +114,9 @@ function documentURL(item,path){
 }
 async function readTextDocument(item,path){return (await api(documentURL(item,path)+'&format=text')).text;}
 async function renderMarkdown(markdown){return (await api('/skills/markdown-preview','POST',{markdown})).html;}
-function agentEditor(item,skills,tools,models,functions,mcpConnections){
-  const d=item?.definition||{}, base=item?'agents/'+item.id:'agents', back=item?base+'/config':base;
-  const form=el('form',{class:'editor resource-editor agent-editor'},
-    link('‹ 返回',back),el('h1',{},item?'编辑 Agent':'新建 Agent'));
+function agentEditor(item,skills,tools,models,functions,mcpConnections,params){
+  const d=item?.definition||{}, back=item?'agents/'+item.id+'/config':'agents';
+  const form=el('form',{class:'editor resource-editor agent-editor',novalidate:true});
   const name=text(d.name,true),description=area(d.description,1);
   name.placeholder='例如：摘要生成';
   description.placeholder='例如：整理会议结论和待办事项';
@@ -133,25 +137,90 @@ function agentEditor(item,skills,tools,models,functions,mcpConnections){
     if(!name.value)name.value=source.description || source.appKey;
     if(!description.value)description.value=source.description;
   },!item,mcpConnections);
-  form.append(el('section',{class:'agent-editor-card agent-basics'},el('h2',{},'基础信息'),
-    el('div',{class:'basic-fields'},field('Agent 名称',name),field('用途（可选）',description))),
+  const settings=el('details',{class:'agent-setup',open:!item},
+    el('summary',{},'基础信息、模型连接与任务输入'),
+    el('section',{class:'agent-editor-card agent-basics'},el('h2',{},'基础信息'),
+      el('div',{class:'basic-fields'},field('Agent 名称',name),field('用途（可选）',description))),
     el('section',{class:'agent-editor-card'},el('h2',{},'模型连接'),
-      el('div',{class:'basic-fields'},field('网关地址（baseUrl）',gateway),field('API Key',key))),designer.node);
-  const error=notice(),submit=el('button',{class:'primary'},item?'保存新修订':'创建 Agent');
-  form.append(el('footer',{class:'editor-footer'},error,el('div',{class:'actions'},link('取消',back),submit)));
-  form.onsubmit=async e=>{e.preventDefault();submit.disabled=true;error.textContent='';
+      el('div',{class:'basic-fields'},field('网关地址（baseUrl）',gateway),field('API Key',key))),
+    designer.node.querySelector('.agent-input-card'));
+  form.append(settings,designer.node);
+  const heading=el('h1',{},name.value||'新建 Agent');
+  name.addEventListener('input',()=>{heading.textContent=name.value||'未命名 Agent';});
+  const read=()=>({name:name.value,description:description.value,baseUrl:gateway.value.trim(),apiKey:key.value,
+    key:session.item()?.key,...designer.read()});
+  const session=draftSession({api,kind:'agents',item,form,read,refresh:route,
+    validate(){if(!name.value.trim()){settings.open=true;name.focus();throw Error('请填写 Agent 名称');}designer.read(true);},
+    afterSave(next,sent,creating){
+      if(creating)displayedHash=location.hash;
+      if(sent.apiKey&&sent.apiKey===key.value){key.value='';key.placeholder='已配置，留空沿用';}
+    },
+    afterPublish:result=>go('agents/'+result.id+'/config'),
+    afterDiscard:next=>go(next.head_no?'agents/'+next.id:'agents'),
+    review:()=>debug.review()});
+  const debug=debugPanel({session,designer,params,api,read,form,refresh:route});
+  edits.track(session);
+  const workspace=el('article',{class:'dev-workspace'},
+    el('header',{class:'draft-heading'},link(item?.head_no?'‹ 返回配置':'‹ 智能体管理',back),
+      el('div',{class:'toolbar'},heading,session.common),session.error),
+    el('div',{class:'dev-columns'},form,debug.node));
+  const tabs=el('div',{class:'dev-tabs input-options'});
+  function pageTab(value){
+    workspace.dataset.tab=value;
+    for(const tab of tabs.children)tab.setAttribute('aria-pressed',String(tab.value===value));
+  }
+  for(const value of ['流程','配置','调试']){
+    const tab=button(value,()=>pageTab(value));tab.value=value;tabs.append(tab);
+  }
+  workspace.querySelector('header').append(tabs);
+  pageTab(params.has('run')?'调试':'配置');
+  designer.node.addEventListener('selectnode',()=>{if(workspace.dataset.tab==='流程')pageTab('配置');});
+  let opening=false;
+  designer.node.addEventListener('editskill',async event=>{
+    if(opening)return;
+    opening=true;
+    const {id,revision}=event.detail;
     try{
-      const data={base:item?.revision||0,name:name.value,description:description.value,baseUrl:gateway.value.trim(),apiKey:key.value,...designer.read()};
-      if(item)data.key=item.key;
-      const result=await api('/'+base+(item?'/revisions':''),'POST',data);
-      go('agents/'+result.id+'/config');
-    }catch(err){error.textContent=err.message;}finally{submit.disabled=false;}
-  };
-  return form;
+      const skill=await openDraft(api,'skills',id,typeof revision==='number'?revision:0);
+      const affected=designer.flow().filter(n=>n.skills?.some(b=>b.id===id)).map(n=>n.name);
+      const editor=skillEditor({...skillOptions(skill),embedded:true,refresh:()=>{popup.close();route();}});
+      const apply=button('应用到 Agent 草稿',async()=>{
+        apply.disabled=true;
+        try{
+          const next=await editor.session.flush();
+          const resource=skills.find(x=>x.id===id);
+          if(resource)Object.assign(resource,{draft_id:next.draft_id,name:next.name});
+          designer.bindSkill(id,{id,revision:0,draft_id:next.draft_id});
+          await session.flush();popup.close();
+        }catch(err){editor.session.error.textContent=err.message;}
+        finally{apply.disabled=false;}
+      },'primary');
+      const popup=dialog('编辑并联调',el('p',{class:'muted'},'Skill 草稿自动保存。应用后同步切换以下节点 · '+affected.join('、')),editor.form,apply);
+      popup.classList.add('skill-drawer');
+      popup.oncancel=event=>{if(editor.session.dirty())event.preventDefault();};
+      popup.querySelector('header button').addEventListener('click',async e=>{
+        e.stopImmediatePropagation();
+        try{if(editor.session.dirty())await editor.session.flush();popup.close();}catch{}
+      },true);
+      popup.addEventListener('close',()=>editor.session.dispose());
+    }catch(err){session.error.textContent=err.message;}
+    finally{opening=false;}
+  });
+  return workspace;
+}
+function skillOptions(item){
+  return {item,api,storage:identity.attachments,renderMarkdown,refresh:route,
+    importMarkdown:markdown=>api('/skills/import-preview','POST',{markdown}),
+    onSave:(_next,_sent,created)=>{if(created)displayedHash=location.hash;},
+    onPublish:(result,path)=>go(skillFilePath('skills/'+result.id,path)),
+    onDiscard:next=>go(next.head_no?'skills/'+next.id:'skills')};
 }
 async function route(){
   const ticket=++serial;
   try{
+    if(!await edits.release()){history.replaceState(history.state,'',displayedHash);return;}
+    if(ticket!==serial)return;
+    displayedHash=location.hash;
     identity=await api('/me');if(ticket!==serial)return;
     const [routePath,query]=location.hash.replace(/^#\/?/,'').split('?');
     const [kind='agents',id,action,revision,revisionTab]=routePath.split('/').filter(Boolean);
@@ -170,7 +239,7 @@ async function route(){
     }
     if(kind==='runs'&&id&&action){
       const back=params.get('back')||'';
-      const returnTo=/^#\/agents\/\d+(?:\/(?:v\/\d+\/)?(?:runs|debug))?(?:\?run=run_[a-f0-9]{32})?$|^#\/runs(?:\?[^#]*)?$/.test(back)?back:'#/runs';
+      const returnTo=/^#\/agents\/\d+(?:\/(?:v\/\d+\/)?(?:runs|debug))?(?:\?run=run_[a-f0-9]{32})?$|^#\/runs(?:\?[^#]*)?$|^#\/agents\/\d+\/edit(?:\?[^#]*)?$/.test(back)?back:'#/runs';
       view=taskDetail(id,decodeURIComponent(action),api,returnTo);
     }
     else if(kind==='models'&&!id){view=modelRegistry(await api('/models'),admin,api);}
@@ -196,8 +265,8 @@ async function route(){
       const configuring=kind==='agents'&&!editing&&tab==='config';
       const needsBindings=kind==='agents'&&editing;
       const [item,skills,tools,versions,models,skillReferences,functions,mcpConnections]=await Promise.all([
-        id==='new'?null:api('/'+kind+'/'+id+(action==='v'?'/revisions/'+revision:'')+(configuring?'?view=configuration':'')),
-        needsBindings?api('/skills'):[],
+        id==='new'?null:editing&&kind!=='tools'?openDraft(api,kind,id,Number(params.get('base'))||0,params.has('run')):api('/'+kind+'/'+id+(action==='v'?'/revisions/'+revision:'')+(configuring?'?view=configuration':'')),
+        needsBindings?api('/skills?view=management'):[],
         needsBindings?api('/tools'):[],
         kind!=='tools'&&['versions','debug'].includes(tab)?api('/'+kind+'/'+id+'/revisions'):[],
         kind==='agents'&&editing?api('/models'):[],
@@ -205,17 +274,17 @@ async function route(){
         kind==='agents'&&editing?api('/functions'):[],
         needsBindings&&admin?api('/mcp-connections'):[]
       ]);
-      if(editing&&item?.deleted){
+      if(ticket!==serial)return;
+      if(!editing&&kind!=='tools'&&item&&!item.head_no&&!item.deleted){
+        go(kind+'/'+item.id+'/edit');return;
+      }else if(editing&&item?.deleted){
         go(kind+'/'+item.id);
         return;
       }else if(kind==='skills'&&editing){
-        view=skillEditor({item,path:params.get('file'),section:params.get('section'),storage:identity.attachments,renderMarkdown,
-          readText:path=>readTextDocument(item,path),
-          importMarkdown:markdown=>api('/skills/import-preview','POST',{markdown}),
-          save:async (data,path)=>{
-            const result=await api(item?'/skills/'+item.id+'/revisions':'/skills','POST',data);
-            go(skillFilePath('skills/'+result.id,path));
-          }});
+        const editor=skillEditor({...skillOptions(item),path:params.get('file'),section:params.get('section'),
+          onTry:skill=>trySkill(api,skill)});
+        edits.track(editor.session);
+        view=editor.form;
       }else if(editing&&kind==='tools'){
         view=toolEditor(item,async data=>{
           const result=await api(item?'/tools/'+item.id:'/tools',item?'PATCH':'POST',data);
@@ -231,18 +300,18 @@ async function route(){
           },
           async refresh(){
             const [nextSkills,nextTools,nextModels,nextFunctions]=await Promise.all([
-              api('/skills'),api('/tools'),api('/models'),api('/functions')
+              api('/skills?view=management'),api('/tools'),api('/models'),api('/functions')
             ]);
             return {skills:nextSkills,tools:nextTools,models:nextModels.map(model=>model.name),functions:nextFunctions};
           }
-        },mcpConnections);
+        },mcpConnections,params);
       }else if(kind==='agents'){
         const recent=tab==='overview'?await api('/agents/'+id+'/runs?limit=5').catch(error=>error):[];
         view=agentDetail({item,tab,versions,api,recent,debugRun:params.get('run'),useCases:params.get('source')==='cases',
           editable:!item.deleted&&(item.owner_id===identity.member.id||admin),
           selectExecution:async revision=>{
             const origin=location.hash;
-            await api('/agents/'+id+'/execution-revision','PUT',{revision});
+            await api('/agents/'+id+'/execution-revision','PUT',{revision,execution_epoch:item.execution_epoch??0});
             if(location.hash===origin)await route();
           },
           toggleEnabled:async()=>{
@@ -250,7 +319,7 @@ async function route(){
             await route();
           }});
       }else if(kind==='skills'){
-        view=skillDetail({item,tab,versions,skillReferences,path:params.get('file'),renderMarkdown,
+        view=skillDetail({api,item,tab,versions,skillReferences,path:params.get('file'),renderMarkdown,
           editable:!item.deleted&&(item.owner_id===identity.member.id||admin),
           readText:path=>readTextDocument(item,path),
           download:async path=>{location.assign((await api(documentURL(item,path))).url);},

@@ -12,7 +12,11 @@ const link = (label, path, css) => el('a', {href:'#/'+path, class:css}, label);
 const button = (label, fn, css) => el('button', {type:'button', onclick:fn, class:css}, label);
 const field = (name, input) => el('label',{class:'field'},name,input);
 const text = (value='', required=false) => el('input',{value:value || '',required});
-const area = (value='', rows=6) => el('textarea',{rows},value || '');
+function area(value='',rows=6){
+  const input=el('textarea',{rows});
+  input.value=value||'';
+  return input;
+}
 const notice = () => el('p',{class:'notice',role:'alert'});
 const option = (value,label,chosen=false) => el('option',{value,selected:chosen},label);
 const revisions = (head,current=head) => Array.from({length:head},(_,i)=>option(head-i,'第 '+(head-i)+' 版',head-i===current));
@@ -22,7 +26,7 @@ function catalogTable(label, headings, body) {
 }
 function bindings(d, skills, tools, defaults=false) {
   const rows=el('div',{class:'binding-picker'});
-  const selectedSkills=new Map((d.skills||[]).map(b=>[b.id,b.revision]));
+  const selectedSkills=new Map((d.skills||[]).map(b=>[b.id,b.draft_id||b.revision]));
   const selectedTools=new Set(d.tools||[]);
   const ready=key=>tools.find(t=>t.key===key&&t.enabled&&!t.unavailableReason);
   const file=ready('read_skill_file');
@@ -34,8 +38,9 @@ function bindings(d, skills, tools, defaults=false) {
     if(selectedSkills.size)selectedTools.add(file.id);else selectedTools.delete(file.id);
     redrawTools();
   }
-  const read=()=>({skills:[...selectedSkills].map(([id,revision])=>({id,revision})),tools:[...selectedTools]});
-  const changed=()=>rows.dispatchEvent(new Event('selectionchange'));
+  const read=()=>({skills:[...selectedSkills].map(([id,value])=>typeof value==='number'?{id,revision:value}:{id,revision:0,draft_id:value}),tools:[...selectedTools]});
+  const changed=()=>rows.dispatchEvent(new CustomEvent('selectionchange',{bubbles:true}));
+  const skillValue=value=>/^\d+$/.test(value)?Number(value):value;
   function group(items,selected,isSkill) {
     const name=isSkill?'Skill':'Tool';
     const list=el('div',{class:'binding-list'});
@@ -55,17 +60,22 @@ function bindings(d, skills, tools, defaults=false) {
         let rev;
         if(isSkill && !item.unavailable){
           rev=el('select',{'aria-label':item.name+' 修订'},...revisions(item.head_no,selectedSkills.get(item.id)||item.head_no));
-          rev.hidden=!check.checked;
-          rev.onchange=()=>{selectedSkills.set(item.id,Number(rev.value));changed();};
-          row.append(rev);
+          const selected=selectedSkills.get(item.id);
+          if(item.draft_id)rev.append(option(item.draft_id,'当前草稿',selected===item.draft_id||(!item.head_no&&!selected)));
+          if(typeof selected==='string'&&selected!==item.draft_id)rev.append(option(selected,'原草稿已失效',true));
+          const edit=button('编辑并联调',()=>rows.dispatchEvent(new CustomEvent('editskill',{
+            bubbles:true,detail:{id:item.id,revision:skillValue(rev.value)}})),'trial-action');
+          edit.hidden=rev.hidden=!check.checked;
+          rev.onchange=()=>{selectedSkills.set(item.id,skillValue(rev.value));changed();};
+          row.append(rev,edit);
         }
         check.onchange=()=>{
-          if(check.checked && isSkill)selectedSkills.set(item.id,Number(rev.value));
+          if(check.checked && isSkill)selectedSkills.set(item.id,skillValue(rev.value));
           else if(check.checked)selectedTools.add(item.id);
           else selected.delete(item.id);
           if(isSkill)syncFileChoice();
           else if(item.id===file?.id)fileChoiceEdited=true;
-          if(rev)rev.hidden=!check.checked;
+          if(rev)row.lastElementChild.hidden=rev.hidden=!check.checked;
           if((!item.enabled||item.unavailableReason)&&!check.checked)check.disabled=true;
           changed();
         };

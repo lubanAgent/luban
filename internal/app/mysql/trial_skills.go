@@ -8,6 +8,9 @@ import (
 
 // TrialSkill is the root document of a Skill revision pinned by an Agent.
 type TrialSkill struct {
+	DraftID                              string `gorm:"-"`
+	DraftVersion                         uint64 `gorm:"-"`
+	Files                                []File `gorm:"-"`
 	SkillID, Revision                    uint64
 	Key, Name, Description, Instructions string
 	OwnerID                              uint64
